@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <title>Pulse • GravityUI Button</title>
+    <style>
+        :root {
+            --g-color-base-brand: #ffdb4d;
+            --g-color-base-brand-hover: #ffd633;
+            --g-color-base-brand-pressed: #f5c800;
+            --g-color-base-selection: #e6f2ff;
+            --g-color-line-generic: #d9d9d9;
+            --g-color-line-generic-hover: #bfbfbf;
+            --g-color-text-primary: #000;
+            --g-color-text-secondary: #666;
+            --g-color-base-danger: #ff4d4f;
+            --g-color-base-success: #52c41a;
+            --g-color-base-warning: #faad14;
+            --g-color-base-info: #1890ff;
+            --g-color-base-utility: #722ed1;
+            --g-border-radius-m: 6px;
+            --g-font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        }
+
+        /* ============ Базовый g-button ============ */
+        .g-button {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            box-sizing: border-box;
+            border: 1px solid transparent;
+            border-radius: var(--g-border-radius-m);
+            font-family: var(--g-font-family);
+            font-weight: 500;
+            line-height: 1;
+            cursor: pointer;
+            user-select: none;
+            white-space: nowrap;
+            text-decoration: none;
+            transition: background-color .15s, border-color .15s, color .15s, box-shadow .15s;
+            outline: none;
+        }
+        .g-button:focus-visible { box-shadow: 0 0 0 2px var(--g-color-base-selection); }
+
+        /* ---- размеры ---- */
+        .g-button_size_xs { height: 24px; padding: 0 8px;  font-size: 12px; }
+        .g-button_size_s  { height: 28px; padding: 0 12px; font-size: 13px; }
+        .g-button_size_m  { height: 36px; padding: 0 16px; font-size: 14px; }
+        .g-button_size_l  { height: 44px; padding: 0 20px; font-size: 16px; }
+        .g-button_size_xl { height: 52px; padding: 0 24px; font-size: 18px; }
+
+        /* ---- pin ---- */
+        .g-button_pin_circle { border-radius: 50%; padding: 0; aspect-ratio: 1; }
+        .g-button_pin_round  { border-radius: 9999px; }
+
+        /* ---- view ---- */
+        .g-button_view_action            { background: var(--g-color-base-brand); color: #000; }
+        .g-button_view_action:hover      { background: var(--g-color-base-brand-hover); }
+        .g-button_view_action:active     { background: var(--g-color-base-brand-pressed); }
+
+        .g-button_view_normal            { background: #f5f5f5; color: var(--g-color-text-primary); }
+        .g-button_view_normal:hover      { background: #ebebeb; }
+        .g-button_view_normal:active     { background: #e0e0e0; }
+
+        .g-button_view_raised            { background: #fff; color: var(--g-color-text-primary); box-shadow: 0 2px 8px rgba(0,0,0,.12); }
+        .g-button_view_raised:hover      { box-shadow: 0 4px 12px rgba(0,0,0,.18); }
+
+        .g-button_view_outlined              { background: transparent; border-color: var(--g-color-line-generic); color: var(--g-color-text-primary); }
+        .g-button_view_outlined:hover        { border-color: var(--g-color-line-generic-hover); background: rgba(0,0,0,.03); }
+        .g-button_view_outlined-action       { background: transparent; border-color: var(--g-color-base-brand); color: #000; }
+        .g-button_view_outlined-action:hover { background: rgba(255,219,77,.1); }
+        .g-button_view_outlined-info         { background: transparent; border-color: var(--g-color-base-info); color: var(--g-color-base-info); }
+        .g-button_view_outlined-info:hover   { background: rgba(24,144,255,.08); }
+        .g-button_view_outlined-success      { background: transparent; border-color: var(--g-color-base-success); color: var(--g-color-base-success); }
+        .g-button_view_outlined-success:hover{ background: rgba(82,196,26,.08); }
+        .g-button_view_outlined-warning      { background: transparent; border-color: var(--g-color-base-warning); color: var(--g-color-base-warning); }
+        .g-button_view_outlined-warning:hover{ background: rgba(250,173,20,.08); }
+        .g-button_view_outlined-danger       { background: transparent; border-color: var(--g-color-base-danger); color: var(--g-color-base-danger); }
+        .g-button_view_outlined-danger:hover { background: rgba(255,77,79,.08); }
+        .g-button_view_outlined-utility      { background: transparent; border-color: var(--g-color-base-utility); color: var(--g-color-base-utility); }
+        .g-button_view_outlined-utility:hover{ background: rgba(114,46,209,.08); }
+
+        .g-button_view_flat                  { background: transparent; color: var(--g-color-text-primary); }
+        .g-button_view_flat:hover            { background: rgba(0,0,0,.05); }
+        .g-button_view_flat-secondary        { background: transparent; color: var(--g-color-text-secondary); }
+        .g-button_view_flat-secondary:hover  { background: rgba(0,0,0,.05); }
+        .g-button_view_flat-action           { background: transparent; color: #000; }
+        .g-button_view_flat-action:hover     { background: rgba(255,219,77,.15); }
+        .g-button_view_flat-info             { background: transparent; color: var(--g-color-base-info); }
+        .g-button_view_flat-info:hover       { background: rgba(24,144,255,.08); }
+        .g-button_view_flat-success          { background: transparent; color: var(--g-color-base-success); }
+        .g-button_view_flat-success:hover    { background: rgba(82,196,26,.08); }
+        .g-button_view_flat-warning          { background: transparent; color: var(--g-color-base-warning); }
+        .g-button_view_flat-warning:hover    { background: rgba(250,173,20,.08); }
+        .g-button_view_flat-danger           { background: transparent; color: var(--g-color-base-danger); }
+        .g-button_view_flat-danger:hover     { background: rgba(255,77,79,.08); }
+        .g-button_view_flat-utility          { background: transparent; color: var(--g-color-base-utility); }
+        .g-button_view_flat-utility:hover    { background: rgba(114,46,209,.08); }
+
+        .g-button_view_contrast              { background: #1a1a1a; color: #fff; }
+        .g-button_view_contrast:hover        { background: #333; }
+        .g-button_view_contrast-inverted     { background: #fff; color: #000; border-color: #1a1a1a; }
+        .g-button_view_contrast-inverted:hover { background: #f0f0f0; }
+        .g-button_view_contrast-light        { background: #fff; color: #000; border-color: #d9d9d9; }
+        .g-button_view_contrast-light:hover  { background: #f5f5f5; }
+        .g-button_view_contrast-dark         { background: #1a1a1a; color: #fff; }
+        .g-button_view_contrast-dark:hover   { background: #333; }
+
+        /* ---- selected ---- */
+        .g-button_selected { box-shadow: inset 0 0 0 2px currentColor; }
+
+        /* ---- disabled ---- */
+        .g-button:disabled,
+        .g-button_disabled {
+            opacity: .5;
+            cursor: not-allowed;
+        }
+        .g-button_disabled[href] { pointer-events: none; }
+
+        /* ---- loading ---- */
+        .g-button_loading { pointer-events: none; position: relative; }
+        .g-button_loading .g-button__content { opacity: 0; }
+        .g-button_loading::after {
+            content: '';
+            position: absolute; inset: 0; margin: auto;
+            width: 16px; height: 16px;
+            border: 2px solid currentColor;
+            border-right-color: transparent;
+            border-radius: 50%;
+            animation: g-spin .6s linear infinite;
+        }
+        @keyframes g-spin { to { transform: rotate(360deg); } }
+
+        /* ---- width ---- */
+        .g-button_width_auto { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+        .g-button_width_max  { width: 100%; }
+
+        /* ---- onlyIcon ---- */
+        .g-button_only-icon { padding: 0; width: auto; aspect-ratio: 1; }
+
+        /* ---- иконки ---- */
+        .g-button__icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+        .g-button__icon svg { width: 1em; height: 1em; display: block; }
+
+        /* ============ Демо ============ */
+        body { font-family: var(--g-font-family); max-width: 960px; margin: 0 auto; padding: 32px 16px; background: #fafafa; color: var(--g-color-text-primary); }
+        h1 { font-size: 28px; font-weight: 600; margin-bottom: 8px; }
+        h2 { font-size: 20px; font-weight: 600; margin-top: 40px; margin-bottom: 16px; border-bottom: 1px solid #e8e8e8; padding-bottom: 8px; }
+        .demo-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 24px; padding: 16px; background: #fff; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,.06); }
+        .demo-row--column { flex-direction: column; align-items: stretch; }
+        .demo-row--column > * + * { margin-top: 8px; }
+        .demo-status { margin-left: 8px; font-size: 13px; color: var(--g-color-text-secondary); font-style: italic; }
+    </style>
+</head>
+<body>
+
+<h1>GravityUI Button на Pulse</h1>
+<p>Компонент <code>&lt;g-button&gt;</code> с полным набором пропсов.</p>
+
+<script src="pulse.js"></script>
+<script>
+    // ---------- Иконки (inline SVG) ----------
+    const icons = {
+        plus:  '<svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></svg>',
+        trash: '<svg viewBox="0 0 16 16"><path d="M3 5h10M5 5V3h6v2M6 8v5M10 8v5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/></svg>',
+        arrow: '<svg viewBox="0 0 16 16"><path d="M4 8h8M8 4l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>',
+        check: '<svg viewBox="0 0 16 16"><path d="M3 8.5l3.5 3.5 6.5-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>'
+    };
+
+    // ---------- Компонент g-button ----------
+    Pulse.component({
+        $name: 'g-button',
+        $props: {
+            view:      { type: String,  default: 'normal' },
+            size:      { type: String,  default: 'm' },
+            pin:       { type: String,  default: '' },
+            selected:  { type: Boolean, default: false },
+            disabled:  { type: Boolean, default: false },
+            loading:   { type: Boolean, default: false },
+            width:     { type: String,  default: '' },
+            onlyIcon:  { type: Boolean, default: false },
+            href:      { type: String,  default: '' },
+            target:    { type: String,  default: '' },
+            startIcon: { type: String,  default: '' },
+            endIcon:   { type: String,  default: '' },
+            ariaLabel: { type: String,  default: '' }
+        },
+
+        // ВАЖНО: один $computed
+        $computed: {
+            btnClass() {
+                const p = this.$props;
+                const c = ['g-button'];
+                c.push('g-button_view_' + (p.view || 'normal'));
+                c.push('g-button_size_' + (p.size || 'm'));
+                if (p.pin) c.push('g-button_pin_' + p.pin);
+                if (p.selected) c.push('g-button_selected');
+                if (p.loading) c.push('g-button_loading');
+                if (p.disabled || p.loading) c.push('g-button_disabled');
+                if (p.width) c.push('g-button_width_' + p.width);
+                if (p.onlyIcon) c.push('g-button_only-icon');
+                return c.join(' ');
+            },
+            isLink()        { return !!this.$props.href; },
+            hrefAttr()      { return this.$props.href || null; },
+            targetAttr()    { return this.$props.target || null; },
+            disabledAttr()  { return (this.$props.disabled || this.$props.loading) ? true : null; },
+            ariaLabelAttr() { return this.$props.ariaLabel || null; },
+            startIconHtml() {
+                const v = this.$props.startIcon;
+                return v ? (icons[v] || v) : '';
+            },
+            endIconHtml() {
+                const v = this.$props.endIcon;
+                return v ? (icons[v] || v) : '';
+            },
+            iconStyle() {
+                const s = ({ xs: 12, s: 14, m: 16, l: 18, xl: 20 })[this.$props.size] || 16;
+                return { width: s + 'px', height: s + 'px' };
+            }
+        },
+
+        handleLinkClick(event) {
+            if (this.$props.disabled || this.$props.loading) {
+                event.preventDefault();
+                event.stopPropagation();
+            }
+        },
+
+        // Pulse-DSL: data-class / data-attr-* / data-if / data-if-not / data-html / data-style
+        $html: `
+      <a
+        data-if="isLink"
+        data-class="btnClass"
+        data-attr-href="hrefAttr"
+        data-attr-target="targetAttr"
+        data-attr-aria-disabled="disabledAttr"
+        data-attr-aria-label="ariaLabelAttr"
+        data-on-click="handleLinkClick:$event"
+      >
+        <span data-if="startIconHtml" class="g-button__icon" data-html="startIconHtml" data-style="iconStyle"></span>
+        <span data-if-not="$props.onlyIcon" class="g-button__content"><slot></slot></span>
+        <span data-if="endIconHtml" class="g-button__icon" data-html="endIconHtml" data-style="iconStyle"></span>
+      </a>
+
+      <button
+        data-if-not="isLink"
+        type="button"
+        data-class="btnClass"
+        data-attr-disabled="disabledAttr"
+        data-attr-aria-label="ariaLabelAttr"
+      >
+        <span data-if="startIconHtml" class="g-button__icon" data-html="startIconHtml" data-style="iconStyle"></span>
+        <span data-if-not="$props.onlyIcon" class="g-button__content"><slot></slot></span>
+        <span data-if="endIconHtml" class="g-button__icon" data-html="endIconHtml" data-style="iconStyle"></span>
+      </button>
+    `
+    });
+</script>
+
+<!-- ======================= ДЕМО ======================= -->
+
+<h2>Внешний вид (view)</h2>
+<div class="demo-row">
+    <g-button data-view="'action'">Action</g-button>
+    <g-button data-view="'normal'">Normal</g-button>
+    <g-button data-view="'raised'">Raised</g-button>
+    <g-button data-view="'outlined'">Outlined</g-button>
+    <g-button data-view="'outlined-action'">Outlined Action</g-button>
+    <g-button data-view="'outlined-info'">Outlined Info</g-button>
+    <g-button data-view="'outlined-success'">Outlined Success</g-button>
+    <g-button data-view="'outlined-warning'">Outlined Warning</g-button>
+    <g-button data-view="'outlined-danger'">Outlined Danger</g-button>
+    <g-button data-view="'outlined-utility'">Outlined Utility</g-button>
+</div>
+<div class="demo-row">
+    <g-button data-view="'flat'">Flat</g-button>
+    <g-button data-view="'flat-secondary'">Flat Secondary</g-button>
+    <g-button data-view="'flat-action'">Flat Action</g-button>
+    <g-button data-view="'flat-info'">Flat Info</g-button>
+    <g-button data-view="'flat-success'">Flat Success</g-button>
+    <g-button data-view="'flat-warning'">Flat Warning</g-button>
+    <g-button data-view="'flat-danger'">Flat Danger</g-button>
+    <g-button data-view="'flat-utility'">Flat Utility</g-button>
+</div>
+<div class="demo-row">
+    <g-button data-view="'contrast'">Contrast</g-button>
+    <g-button data-view="'contrast-inverted'">Contrast Inverted</g-button>
+    <g-button data-view="'contrast-light'">Contrast Light</g-button>
+    <g-button data-view="'contrast-dark'">Contrast Dark</g-button>
+</div>
+
+<h2>Размеры (size)</h2>
+<div class="demo-row">
+    <g-button data-view="'action'" data-size="'xs'">XS</g-button>
+    <g-button data-view="'action'" data-size="'s'">S</g-button>
+    <g-button data-view="'action'" data-size="'m'">M</g-button>
+    <g-button data-view="'action'" data-size="'l'">L</g-button>
+    <g-button data-view="'action'" data-size="'xl'">XL</g-button>
+</div>
+<div class="demo-row">
+    <g-button data-view="'normal'" data-size="'xs'">XS</g-button>
+    <g-button data-view="'normal'" data-size="'s'">S</g-button>
+    <g-button data-view="'normal'" data-size="'m'">M</g-button>
+    <g-button data-view="'normal'" data-size="'l'">L</g-button>
+    <g-button data-view="'normal'" data-size="'xl'">XL</g-button>
+</div>
+
+<h2>Скругления (pin)</h2>
+<div class="demo-row">
+    <g-button data-view="'action'" data-pin="'circle'">A</g-button>
+    <g-button data-view="'normal'" data-pin="'round'">Round</g-button>
+    <g-button data-view="'outlined'" data-pin="'circle'">B</g-button>
+</div>
+
+<h2>Иконки</h2>
+<div class="demo-row">
+    <g-button data-view="'action'"   data-start-icon="'plus'">Добавить</g-button>
+    <g-button data-view="'outlined'" data-start-icon="'trash'">Удалить</g-button>
+    <g-button data-view="'flat'"     data-end-icon="'arrow'">Далее</g-button>
+    <g-button data-view="'normal'"   data-start-icon="'check'" data-end-icon="'arrow'">Готово</g-button>
+</div>
+<div class="demo-row">
+    <g-button data-view="'action'"   data-only-icon="true" data-start-icon="'plus'"  data-aria-label="'Добавить'"></g-button>
+    <g-button data-view="'outlined'" data-only-icon="true" data-start-icon="'trash'" data-aria-label="'Удалить'"></g-button>
+    <g-button data-view="'flat'"     data-only-icon="true" data-start-icon="'arrow'" data-aria-label="'Далее'"></g-button>
+</div>
+
+<h2>Состояния</h2>
+<div class="demo-row">
+    <g-button data-view="'action'"   data-disabled="true">Disabled</g-button>
+    <g-button data-view="'outlined'" data-disabled="true">Disabled</g-button>
+    <g-button data-view="'flat'"     data-disabled="true">Disabled</g-button>
+</div>
+<div class="demo-row">
+    <g-button data-view="'action'"   data-loading="true">Загрузка…</g-button>
+    <g-button data-view="'outlined'" data-loading="true">Загрузка…</g-button>
+</div>
+<div class="demo-row">
+    <g-button data-view="'action'"   data-selected="true">Selected</g-button>
+    <g-button data-view="'normal'"   data-selected="true">Selected</g-button>
+    <g-button data-view="'outlined'" data-selected="true">Selected</g-button>
+</div>
+
+<h2>Ширина (width)</h2>
+<div class="demo-row demo-row--column">
+    <g-button data-view="'action'"   data-width="'auto'">Auto width — кнопка по содержимому, но не выходит за контейнер</g-button>
+    <g-button data-view="'action'"   data-width="'max'">Max width — кнопка во всю ширину контейнера</g-button>
+    <g-button data-view="'outlined'" data-width="'max'">Outlined max width</g-button>
+</div>
+
+<h2>Ссылка (href)</h2>
+<div class="demo-row">
+    <g-button data-view="'outlined-action'" data-href="'https://gravity-ui.com'" data-target="'_blank'">GravityUI на новой вкладке</g-button>
+    <g-button data-view="'flat-action'" data-href="'https://github.com/gravity-ui/uikit'" data-target="'_blank'" data-end-icon="'arrow'">GitHub UIKit</g-button>
+</div>
+
+<h2>Интерактивность (события)</h2>
+<div class="demo-row">
+    <g-button data-view="'action'" data-on-click="demoStore.onDemoClick:$event">Нажми меня</g-button>
+    <span id="click-status" class="demo-status">Нажатий: 0</span>
+    <span class="demo-status">Нажатий: ${demoStore.clicks}</span>
+</div>
+
+<script>
+    const demoStore = Pulse.state({
+        clicks: 0,
+        onDemoClick(/* event */) {
+            this.clicks++;
+            document.getElementById('click-status').textContent = 'Нажатий: ' + this.clicks;
+        }
+    });
+    Pulse.register('demoStore', demoStore);
+    Pulse.mount(document.body);
+</script>
+
+</body>
+</html>

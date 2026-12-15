@@ -1,0 +1,1683 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>PULSE // лаборатория реактивности</title>
+    <meta name="description" content="Интерактивная демонстрация реактивного UI-фреймворка Pulse: стор, computed, keyed-списки, компоненты, формы, инспектор планировщика и бюджет кадра.">
+    <style>
+        :root{
+            --void:#04060c; --deep:#080d18; --panel:#0c1322; --panel2:#111a2c;
+            --raise:#16203a; --line:#1d2b48; --line2:#27395c;
+            --ink:#e9f1ff; --muted:#93a7c9; --dim:#61759a; --faint:#3d4d6d;
+            --cyan:#22e6ff; --lime:#b6ff3d; --magenta:#ff2fa8; --amber:#ffb020;
+            --violet:#7c5cff; --ok:#3ddc97; --warn:#ffb020; --danger:#ff4d5e; --info:#4aa8ff;
+            --scrim:rgba(4,6,12,.76);
+            --nav:66px; --dock:340px;
+            --mono:ui-monospace,SFMono-Regular,"SF Mono","JetBrains Mono",Menlo,Monaco,Consolas,"Liberation Mono",monospace;
+            --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+            --r:14px; --ease:cubic-bezier(.22,.85,.3,1);
+        }
+        *{box-sizing:border-box}
+        html{scroll-behavior:smooth}
+        @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+        body{margin:0;background:var(--void);color:var(--ink);font-family:var(--sans);font-size:15px;line-height:1.55;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+        h1,h2,h3,h4{margin:0;font-family:var(--mono);font-weight:700;letter-spacing:-.02em;line-height:1.05}
+        p{margin:0}
+        button,input,select,textarea{font:inherit;color:inherit}
+        a{color:inherit;text-decoration:none}
+        ul{margin:0;padding:0;list-style:none}
+
+        *{scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+        ::-webkit-scrollbar{width:11px;height:11px}
+        ::-webkit-scrollbar-track{background:#070c16;border-left:1px solid var(--line)}
+        ::-webkit-scrollbar-thumb{background:linear-gradient(180deg,var(--cyan),var(--violet));border:3px solid var(--deep);border-radius:99px}
+        ::-webkit-scrollbar-thumb:hover{background:linear-gradient(180deg,var(--lime),var(--cyan))}
+        ::-webkit-scrollbar-corner{background:var(--deep)}
+
+        /* ФОН: только градиенты и композитируемые трансформы. Никаких blur-фильтров. */
+        .bg{position:fixed;inset:0;z-index:0;pointer-events:none}
+        .bg-mesh{background:
+                radial-gradient(58vw 48vh at 12% -6%,rgba(34,230,255,.20),transparent 62%),
+                radial-gradient(50vw 44vh at 92% 8%,rgba(255,47,168,.15),transparent 60%),
+                radial-gradient(68vw 58vh at 50% 108%,rgba(124,92,255,.19),transparent 64%),
+                linear-gradient(180deg,#04060c,#060a14 42%,#04060c)}
+        .bg-blobs{opacity:.5}
+        .blob{position:absolute;border-radius:50%;transform:translate3d(0,0,0);will-change:transform;animation:drift 30s var(--ease) infinite alternate}
+        .blob.b1{width:46vw;height:46vw;left:-10vw;top:2vh;
+            background:radial-gradient(circle at 50% 50%,rgba(34,230,255,.34) 0%,rgba(34,230,255,.18) 34%,rgba(34,230,255,.06) 58%,transparent 74%)}
+        .blob.b2{width:40vw;height:40vw;right:-8vw;top:36vh;animation-duration:38s;animation-delay:-9s;
+            background:radial-gradient(circle at 50% 50%,rgba(255,47,168,.30) 0%,rgba(255,47,168,.15) 34%,rgba(255,47,168,.05) 58%,transparent 74%)}
+        .blob.b3{width:52vw;height:52vw;left:32vw;bottom:-22vh;animation-duration:46s;animation-delay:-18s;
+            background:radial-gradient(circle at 50% 50%,rgba(124,92,255,.32) 0%,rgba(124,92,255,.16) 34%,rgba(124,92,255,.05) 58%,transparent 74%)}
+        @keyframes drift{from{transform:translate3d(0,0,0)}to{transform:translate3d(3vw,-5vh,0)}}
+        .bg-scan{overflow:hidden;opacity:.55}
+        .bg-scan i{position:absolute;left:0;right:0;top:-100%;height:200%;will-change:transform;
+            background:repeating-linear-gradient(180deg,rgba(255,255,255,.03) 0 1px,transparent 1px 4px);
+            animation:scan 16s linear infinite;transform:translate3d(0,0,0)}
+        @keyframes scan{to{transform:translate3d(0,50%,0)}}
+        .bg-grain{opacity:.05;background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/></filter><rect width='140' height='140' filter='url(%23n)'/></svg>")}
+        .bg-vig{background:radial-gradient(120vw 100vh at 50% 40%,transparent 42%,rgba(2,4,9,.8) 100%)}
+        body.calm .blob,body.calm .bg-scan i{animation:none}
+        body.calm .bg-grain,body.calm .bg-scan{display:none}
+        body.calm .bg-blobs{opacity:.34}
+        @media (prefers-reduced-motion:reduce){.blob,.bg-scan i{animation:none}}
+
+        /* Шапка без backdrop-filter — не перемывает фон каждый кадр */
+        .nav{position:fixed;top:0;left:0;right:0;height:var(--nav);z-index:60;display:flex;align-items:center;gap:16px;padding:0 20px;
+            background:linear-gradient(180deg,#070c17 62%,rgba(7,12,23,.92));border-bottom:1px solid var(--line)}
+        .nav::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:1px;
+            background:linear-gradient(90deg,transparent,var(--cyan),var(--magenta),var(--lime),transparent);opacity:.75}
+        .brand{display:flex;align-items:center;gap:10px;font-family:var(--mono);font-weight:700;letter-spacing:.14em;font-size:13px}
+        .brand .dot{width:11px;height:11px;border-radius:50%;background:var(--cyan);box-shadow:0 0 14px var(--cyan);animation:beat 1.6s var(--ease) infinite}
+        @keyframes beat{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(.62);opacity:.55}}
+        body.calm .brand .dot{animation:none}
+        .brand small{color:var(--dim);letter-spacing:.2em;font-size:10px}
+        .nav-links{display:flex;gap:2px;margin-left:6px}
+        .nl{font-family:var(--mono);font-size:11.5px;letter-spacing:.1em;text-transform:uppercase;padding:8px 11px;border-radius:9px;
+            color:var(--dim);border:1px solid transparent;transition:color .18s,background .18s}
+        .nl:hover{color:var(--ink);background:var(--panel2);border-color:var(--line)}
+        .nl.on{color:var(--void);background:linear-gradient(120deg,var(--cyan),var(--lime));font-weight:700}
+        .nav-spacer{flex:1}
+        .nav-stat{display:flex;gap:14px;font-family:var(--mono);font-size:11px;color:var(--dim)}
+        .nav-stat b{color:var(--cyan)}
+        .nav-stat b.warn{color:var(--warn)}
+        .nav-stat b.bad{color:var(--danger)}
+        .nav-stat i{font-style:normal;color:var(--faint)}
+        .icon-btn{width:36px;height:36px;display:grid;place-items:center;border-radius:10px;cursor:pointer;background:var(--panel2);
+            border:1px solid var(--line);color:var(--muted);transition:.16s var(--ease);font-size:15px}
+        .icon-btn:hover{color:var(--ink);border-color:var(--cyan)}
+        .icon-btn.on{background:linear-gradient(120deg,var(--cyan),var(--violet));color:var(--void);border-color:transparent}
+        .burger{display:none}
+
+        main{position:relative;z-index:10;padding-top:var(--nav)}
+        .wrap{max-width:1320px;margin:0 auto;padding:0 24px}
+        body.insp main,body.insp .nav{padding-right:calc(var(--dock) + 24px)}
+        @media (max-width:1399px){body.insp main,body.insp .nav{padding-right:24px}}
+        section{scroll-margin-top:88px;padding:74px 0;position:relative}
+        .station{display:grid;grid-template-columns:290px 1fr;gap:34px;align-items:start}
+        .station-side{position:sticky;top:96px}
+        @media (max-width:1080px){.station{grid-template-columns:1fr;gap:22px}.station-side{position:static}}
+        .sec-num{font-family:var(--mono);font-size:56px;font-weight:700;line-height:1;color:transparent;-webkit-text-stroke:1.4px var(--line2)}
+        .sec-title{font-size:30px;margin:6px 0 10px}
+        .sec-desc{color:var(--muted);font-size:13.5px;line-height:1.65}
+        .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
+        .chip{font-family:var(--mono);font-size:10.5px;padding:4px 9px;border-radius:99px;border:1px solid var(--line2);color:var(--muted);background:rgba(18,27,46,.7);white-space:nowrap}
+        .chip.c{color:var(--cyan);border-color:rgba(34,230,255,.4)}
+        .chip.l{color:var(--lime);border-color:rgba(182,255,61,.35)}
+        .chip.m{color:var(--magenta);border-color:rgba(255,47,168,.35)}
+        .chip.a{color:var(--amber);border-color:rgba(255,176,32,.35)}
+        .chip.v{color:var(--violet);border-color:rgba(124,92,255,.4)}
+
+        .panel{position:relative;background:linear-gradient(160deg,rgba(17,26,44,.92),rgba(9,14,26,.94));border:1px solid var(--line);
+            border-radius:var(--r);padding:18px;box-shadow:0 22px 60px -32px rgba(0,0,0,.95)}
+        .panel.tight{padding:14px}
+        .panel-h{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+        .panel-h h3{font-size:13px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+        .panel-h .rule{flex:1;height:1px;background:linear-gradient(90deg,var(--line2),transparent)}
+        .panel-h .tag{font-family:var(--mono);font-size:10px;color:var(--faint)}
+        .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+        @media (max-width:900px){.grid2{grid-template-columns:1fr}}
+
+        .hero{padding-top:52px}
+        .hero-top{display:grid;grid-template-columns:1.05fr .95fr;gap:34px;align-items:center}
+        @media (max-width:1080px){.hero-top{grid-template-columns:1fr}}
+        .kicker{font-family:var(--mono);font-size:11px;letter-spacing:.34em;color:var(--cyan);text-transform:uppercase;display:flex;align-items:center;gap:10px}
+        .kicker::before{content:"";width:34px;height:1px;background:linear-gradient(90deg,var(--cyan),transparent)}
+        .hero h1{font-size:clamp(38px,6.4vw,76px);margin:16px 0 14px;letter-spacing:-.045em}
+        .hero h1 .g{background:linear-gradient(104deg,var(--cyan) 6%,var(--lime) 42%,var(--magenta) 88%);-webkit-background-clip:text;background-clip:text;color:transparent}
+        .hero-lead{color:var(--muted);font-size:15.5px;max-width:56ch;line-height:1.7}
+        .hero-cta{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+
+        .stage{position:relative;border-radius:var(--r);overflow:hidden;background:#05080f;border:1px solid var(--line);contain:layout paint}
+        .stage canvas{display:block;width:100%;height:100%}
+        .stage.scope{height:264px}
+        .stage.core{height:420px}
+        .stage-badge{position:absolute;left:12px;top:10px;font-family:var(--mono);font-size:10px;letter-spacing:.16em;color:var(--dim);text-transform:uppercase;pointer-events:none}
+        .stage-badge b{color:var(--cyan)}
+        .stage-meter{position:absolute;right:12px;top:10px;display:flex;gap:10px;font-family:var(--mono);font-size:10px;color:var(--faint);pointer-events:none}
+        .stage-meter b{color:var(--lime)}
+        .stage-meter b.warn{color:var(--warn)}
+        .stage-meter b.bad{color:var(--danger)}
+        .tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:20px}
+        @media (max-width:760px){.tiles{grid-template-columns:repeat(2,1fr)}}
+        .tile{position:relative;padding:14px;border-radius:12px;border:1px solid var(--line);background:linear-gradient(150deg,rgba(20,30,52,.9),rgba(8,13,24,.9));overflow:hidden}
+        .tile::after{content:"";position:absolute;inset:auto 0 0 0;height:2px;background:var(--c,var(--cyan))}
+        .tile .k{font-family:var(--mono);font-size:10px;letter-spacing:.14em;color:var(--dim);text-transform:uppercase}
+        .tile .v{font-family:var(--mono);font-size:29px;font-weight:700;margin-top:6px;color:var(--c,var(--cyan))}
+        .tile .s{font-size:11px;color:var(--faint);font-family:var(--mono)}
+        .legend{display:flex;flex-wrap:wrap;gap:14px;margin-top:14px;font-family:var(--mono);font-size:11px;color:var(--dim)}
+        .legend span{display:flex;align-items:center;gap:7px}
+        .legend i{width:16px;height:3px;border-radius:2px;background:var(--c);box-shadow:0 0 10px var(--c)}
+
+        .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;font-family:var(--mono);font-size:12px;
+            font-weight:700;letter-spacing:.08em;text-transform:uppercase;padding:10px 16px;border-radius:10px;border:1px solid var(--line2);
+            background:linear-gradient(150deg,var(--raise),var(--panel));color:var(--ink);transition:.16s var(--ease);white-space:nowrap}
+        .btn:hover{transform:translateY(-1px);border-color:var(--cyan)}
+        .btn:active{transform:translateY(0) scale(.985)}
+        .btn:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+        .btn.primary{background:linear-gradient(120deg,var(--cyan),var(--violet));color:#03060d;border-color:transparent}
+        .btn.acid{background:linear-gradient(120deg,var(--lime),var(--cyan));color:#04120a;border-color:transparent}
+        .btn.hot{background:linear-gradient(120deg,var(--magenta),var(--amber));color:#170309;border-color:transparent}
+        .btn.ghost{background:transparent;color:var(--muted)}
+        .btn.ghost:hover{color:var(--ink)}
+        .btn.danger{border-color:rgba(255,77,94,.45);color:var(--danger)}
+        .btn.tiny{padding:6px 10px;font-size:10.5px;border-radius:8px}
+        .btn.on{background:linear-gradient(120deg,var(--lime),var(--cyan));color:#04120a;border-color:transparent}
+        .btn[disabled]{opacity:.4;pointer-events:none}
+        .btn-row{display:flex;flex-wrap:wrap;gap:8px}
+
+        .ctl{display:block;margin-bottom:13px}
+        .ctl-h{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:6px}
+        .ctl-h span{font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
+        .ctl-h b{font-family:var(--mono);font-size:12.5px;color:var(--cyan)}
+        .ctl-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 18px}
+        @media (max-width:620px){.ctl-grid{grid-template-columns:1fr}}
+        input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:20px;background:transparent;cursor:pointer;display:block}
+        input[type=range]::-webkit-slider-runnable-track{height:5px;border-radius:99px;background:linear-gradient(90deg,var(--cyan) 0 var(--fill,50%),var(--line) var(--fill,50%) 100%)}
+        input[type=range]::-moz-range-track{height:5px;border-radius:99px;background:linear-gradient(90deg,var(--cyan) 0 var(--fill,50%),var(--line) var(--fill,50%) 100%)}
+        input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;margin-top:-5.5px;background:#061019;border:2px solid var(--cyan);box-shadow:0 0 10px rgba(34,230,255,.6)}
+        input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:#061019;border:2px solid var(--cyan)}
+        input[type=range]:focus-visible{outline:2px solid var(--cyan);outline-offset:4px;border-radius:8px}
+        .inp,textarea.inp,select.inp{width:100%;padding:9px 12px;border-radius:10px;background:#070c16;border:1px solid var(--line);color:var(--ink);font-family:var(--mono);font-size:13px;transition:.16s var(--ease)}
+        .inp::placeholder{color:var(--faint)}
+        .inp:focus{outline:none;border-color:var(--cyan);box-shadow:0 0 0 3px rgba(34,230,255,.13)}
+        textarea.inp{resize:vertical;min-height:74px;line-height:1.6;font-family:var(--sans)}
+        .sel{position:relative;display:block}
+        .sel select{appearance:none;-webkit-appearance:none;padding-right:32px;cursor:pointer}
+        .sel::after{content:"";position:absolute;right:12px;top:50%;width:6px;height:6px;pointer-events:none;border-right:1.6px solid var(--cyan);border-bottom:1.6px solid var(--cyan);transform:translateY(-70%) rotate(45deg)}
+        .lbl{display:block;font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);margin-bottom:6px}
+        .sw{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 12px;border-radius:10px;border:1px solid var(--line);background:#070c16;cursor:pointer;margin-bottom:10px}
+        .sw span{font-family:var(--mono);font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+        .sw input{appearance:none;-webkit-appearance:none;width:40px;height:22px;border-radius:99px;background:var(--line);position:relative;cursor:pointer;transition:.2s var(--ease);flex:none;border:1px solid var(--line2)}
+        .sw input::after{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:var(--dim);transition:.2s var(--ease)}
+        .sw input:checked{background:linear-gradient(90deg,var(--cyan),var(--lime));border-color:transparent}
+        .sw input:checked::after{left:20px;background:#04121a}
+        input[type=color]{appearance:none;-webkit-appearance:none;width:100%;height:36px;padding:0;border-radius:10px;border:1px solid var(--line);background:#070c16;cursor:pointer}
+        input[type=color]::-webkit-color-swatch-wrapper{padding:4px}
+        input[type=color]::-webkit-color-swatch{border:none;border-radius:7px}
+        input[type=color]::-moz-color-swatch{border:none;border-radius:7px}
+        .cb{display:inline-flex;align-items:center;gap:9px;cursor:pointer;font-size:13px}
+        .cb input{appearance:none;-webkit-appearance:none;width:18px;height:18px;border-radius:5px;flex:none;border:1.5px solid var(--line2);background:#070c16;position:relative;cursor:pointer;transition:.15s}
+        .cb input:checked{background:linear-gradient(135deg,var(--cyan),var(--lime));border-color:transparent}
+        .cb input:checked::after{content:"";position:absolute;left:5px;top:1.5px;width:5px;height:10px;border-right:2px solid #04121a;border-bottom:2px solid #04121a;transform:rotate(42deg)}
+        .cb input[type=radio]{border-radius:50%}
+        .cb input[type=radio]:checked{background:radial-gradient(circle,var(--cyan) 42%,#070c16 46%);border-color:var(--cyan)}
+        .cb input[type=radio]:checked::after{display:none}
+
+        .toolbar{display:grid;grid-template-columns:1.4fr .8fr .8fr .8fr;gap:10px;margin-bottom:14px}
+        @media (max-width:860px){.toolbar{grid-template-columns:1fr 1fr}}
+        @media (max-width:520px){.toolbar{grid-template-columns:1fr}}
+        .progress{height:6px;border-radius:99px;background:var(--line);overflow:hidden;margin:4px 0 14px}
+        .progress i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--lime),var(--cyan));transition:width .35s var(--ease)}
+        .task-list{display:flex;flex-direction:column;gap:8px;max-height:520px;overflow-y:auto;padding-right:4px;contain:layout paint}
+        .row{display:grid;grid-template-columns:auto auto 1fr auto;gap:12px;align-items:center;padding:11px 13px;border-radius:11px;
+            border:1px solid var(--line);background:linear-gradient(140deg,rgba(18,27,46,.85),rgba(9,14,26,.85));transition:border-color .16s,transform .16s;cursor:grab}
+        .row:hover{border-color:var(--line2);transform:translateX(2px)}
+        .row.done{opacity:.55}
+        .row.done .t-title{text-decoration:line-through}
+        .row.sel{border-color:rgba(34,230,255,.55)}
+        .row.over{border-color:var(--lime);transform:translateX(6px)}
+        .row.dragging{opacity:.35}
+        .t-grip{color:var(--faint);font-family:var(--mono);font-size:14px;letter-spacing:-2px}
+        .t-main{min-width:0}
+        .t-title{font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+        .t-meta{display:flex;gap:8px;align-items:center;margin-top:3px;font-family:var(--mono);font-size:10px;color:var(--faint)}
+        .t-tag{padding:2px 7px;border-radius:99px;border:1px solid var(--line2);color:var(--muted)}
+        .prio{padding:2px 7px;border-radius:99px;font-weight:700}
+        .prio.critical{background:rgba(255,77,94,.16);color:var(--danger)}
+        .prio.high{background:rgba(255,176,32,.14);color:var(--amber)}
+        .prio.mid{background:rgba(74,168,255,.13);color:var(--info)}
+        .prio.low{background:rgba(97,117,154,.14);color:var(--dim)}
+        .t-acts{display:flex;gap:6px}
+        .empty{padding:36px;text-align:center;color:var(--dim);font-family:var(--mono);font-size:12.5px;border:1px dashed var(--line2);border-radius:12px}
+        .bulk{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 12px;border-radius:11px;margin-bottom:12px;
+            background:linear-gradient(120deg,rgba(34,230,255,.09),rgba(124,92,255,.09));border:1px solid rgba(34,230,255,.28)}
+        .bulk .n{font-family:var(--mono);font-size:12px;color:var(--cyan);font-weight:700}
+        .undo{display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:11px;margin-bottom:12px;
+            background:linear-gradient(120deg,rgba(255,176,32,.13),rgba(255,47,168,.09));border:1px solid rgba(255,176,32,.4)}
+        .undo span{font-size:13px;color:var(--amber);flex:1}
+        .views{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+        .view-btn{font-family:var(--mono);font-size:10.5px;padding:5px 10px;border-radius:99px;cursor:pointer;border:1px solid var(--line2);background:rgba(18,27,46,.7);color:var(--muted)}
+        .view-btn:hover{color:var(--void);background:linear-gradient(120deg,var(--lime),var(--cyan));border-color:transparent}
+
+        .scrim{position:fixed;inset:0;z-index:70;background:var(--scrim);animation:fade .2s var(--ease)}
+        @keyframes fade{from{opacity:0}to{opacity:1}}
+        .drawer{position:fixed;top:0;right:0;bottom:0;width:min(430px,100%);z-index:71;display:flex;flex-direction:column;
+            background:linear-gradient(180deg,#0b1220,#070c16);border-left:1px solid var(--line2);box-shadow:-30px 0 80px -30px #000;animation:slide .24s var(--ease)}
+        @keyframes slide{from{transform:translateX(20px);opacity:.5}to{transform:none;opacity:1}}
+        .drawer-h{padding:18px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px}
+        .drawer-h h3{font-size:15px;flex:1}
+        .drawer-b{padding:18px;overflow-y:auto;flex:1}
+        .drawer-f{padding:14px 18px;border-top:1px solid var(--line);display:flex;gap:8px}
+        .kv{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px dashed var(--line);font-family:var(--mono);font-size:11.5px}
+        .kv span{color:var(--dim)}
+        .kv b{color:var(--ink)}
+        .kv b.ok{color:var(--ok)} .kv b.warn{color:var(--warn)} .kv b.bad{color:var(--danger)}
+
+        .gauge{padding:13px;border-radius:12px;border:1px solid var(--line);background:#070c16}
+        .gauge-top{display:flex;justify-content:space-between;font-family:var(--mono);font-size:11.5px;color:var(--muted);margin-bottom:8px}
+        .gauge-top b{color:var(--tone,var(--cyan))}
+        .gauge-track{height:9px;border-radius:99px;background:var(--line);overflow:hidden}
+        .gauge-track i{display:block;height:100%;border-radius:99px;transition:width .3s var(--ease);background:linear-gradient(90deg,var(--tone,var(--cyan)),var(--lime))}
+        .tone-cyan{--tone:var(--cyan)}.tone-lime{--tone:var(--lime)}.tone-magenta{--tone:var(--magenta)}.tone-amber{--tone:var(--amber)}
+        .card{border-radius:12px;border:1px solid var(--line);overflow:hidden;background:linear-gradient(150deg,rgba(20,30,52,.9),rgba(8,13,24,.9))}
+        .card header{padding:11px 14px;border-bottom:1px solid var(--line);font-family:var(--mono);font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--tone,var(--cyan));background:linear-gradient(90deg,rgba(34,230,255,.08),transparent)}
+        .card-body{padding:14px;font-size:13.5px;color:var(--muted)}
+        .card footer{padding:11px 14px;border-top:1px solid var(--line);display:flex;gap:8px;align-items:center}
+        .field{display:block}
+        .field .hint{display:block;margin-top:5px;font-family:var(--mono);font-size:10.5px;color:var(--faint);font-style:normal}
+        .counter{display:flex;align-items:center;gap:10px;padding:11px 13px;border-radius:11px;border:1px solid var(--line);background:#070c16}
+        .counter b{font-family:var(--mono);font-size:11px;color:var(--dim);letter-spacing:.12em}
+        .counter .num{flex:1;font-family:var(--mono);font-size:24px;font-weight:700;color:var(--lime);text-align:center}
+        .mini-list{display:flex;flex-direction:column;gap:6px}
+        .mini-list li{display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:9px;background:#070c16;border:1px solid var(--line);font-size:13px}
+        .log{display:flex;flex-direction:column;gap:5px;max-height:200px;overflow-y:auto;font-family:var(--mono);font-size:11px;contain:layout paint}
+        .log li{display:flex;gap:9px;padding:5px 9px;border-radius:7px;background:rgba(7,12,22,.9);border-left:2px solid var(--c,var(--line2))}
+        .log .t{color:var(--faint);flex:none}
+        .log .m{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+        .json{font-family:var(--mono);font-size:12px;line-height:1.7;color:var(--lime);white-space:pre-wrap;word-break:break-word;background:#050a12;border:1px solid var(--line);border-radius:11px;padding:14px;max-height:320px;overflow:auto;margin:0}
+        .mirror{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+        .bench-list{max-height:320px;overflow-y:auto;display:flex;flex-direction:column;gap:5px;padding-right:4px;contain:layout paint}
+        .bench-row{display:grid;grid-template-columns:56px 1fr 124px;gap:10px;align-items:center;padding:6px 10px;border-radius:9px;background:#070c16;border:1px solid var(--line);font-family:var(--mono);font-size:12px}
+        .bench-row .id{color:var(--faint)}
+        .bench-row .lb{color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+        .bench-row input{padding:4px 8px;border-radius:7px;background:#0b1424;border:1px solid var(--line);font-family:var(--mono);font-size:11px;width:100%}
+        .bench-row input:focus{outline:none;border-color:var(--lime)}
+        .report{padding:11px 14px;border-radius:11px;font-family:var(--mono);font-size:12px;border:1px solid var(--line2);background:#070c16;color:var(--muted)}
+        .report.ok{border-color:rgba(61,220,151,.45);color:var(--ok);background:rgba(61,220,151,.07)}
+        .report.warn{border-color:rgba(255,176,32,.45);color:var(--warn);background:rgba(255,176,32,.07)}
+        .mode{display:flex;gap:8px;margin-bottom:12px}
+        .mode button{flex:1}
+
+        .dock{position:fixed;top:var(--nav);right:0;bottom:0;width:var(--dock);z-index:55;display:flex;flex-direction:column;
+            background:linear-gradient(180deg,#0a1020,#060a14);border-left:1px solid var(--line)}
+        .dock-h{padding:13px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}
+        .dock-h h3{font-size:11.5px;letter-spacing:.2em;text-transform:uppercase;color:var(--cyan);flex:1}
+        .dock-b{flex:1;overflow-y:auto;padding:14px 16px;display:flex;flex-direction:column;gap:16px}
+        .dock-sec h4{font-family:var(--mono);font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:var(--dim);margin-bottom:8px}
+        .mini-tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+        .mini{padding:9px 11px;border-radius:9px;background:#070c16;border:1px solid var(--line)}
+        .mini .k{font-family:var(--mono);font-size:9px;letter-spacing:.12em;color:var(--faint);text-transform:uppercase}
+        .mini .v{font-family:var(--mono);font-size:19px;font-weight:700;color:var(--c,var(--cyan));margin-top:2px}
+        .eff-table{width:100%;border-collapse:collapse;font-family:var(--mono);font-size:11px}
+        .eff-table th{text-align:left;color:var(--faint);font-weight:400;font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;padding:0 6px 6px 0;border-bottom:1px solid var(--line)}
+        .eff-table td{padding:5px 6px 5px 0;border-bottom:1px dashed rgba(29,43,72,.6);color:var(--muted)}
+        .eff-table td.n{color:var(--lime);text-align:right;font-weight:700}
+        .eff-table td.name{color:var(--ink)}
+        .bars{display:flex;flex-direction:column;gap:7px}
+        .bar-row{display:grid;grid-template-columns:64px 1fr 44px;gap:9px;align-items:center;font-family:var(--mono);font-size:10.5px}
+        .bar-row .nm{color:var(--dim)}
+        .bar-track{height:6px;border-radius:99px;background:var(--line);overflow:hidden}
+        .bar-track i{display:block;height:100%;background:var(--c);transition:width .3s var(--ease)}
+        .bar-row .vl{text-align:right;color:var(--c);font-weight:700}
+        .fpsbar{height:8px;border-radius:99px;background:var(--line);overflow:hidden;margin-top:8px}
+        .fpsbar i{display:block;height:100%;background:linear-gradient(90deg,var(--danger),var(--warn) 42%,var(--ok) 78%);transition:width .3s var(--ease)}
+        @media (max-width:1399px){.dock{width:min(348px,100%);box-shadow:-30px 0 80px -30px #000}}
+        @media (max-width:640px){.dock{top:auto;height:62vh;width:100%;border-left:none;border-top:1px solid var(--line2);border-radius:16px 16px 0 0}}
+
+        .toasts{position:fixed;left:20px;bottom:20px;z-index:90;display:flex;flex-direction:column;gap:8px;max-width:min(380px,92vw)}
+        .toast{display:flex;gap:11px;align-items:flex-start;padding:11px 14px;border-radius:11px;background:linear-gradient(140deg,#121b2e,#080d18);
+            border:1px solid var(--line2);box-shadow:0 20px 50px -22px #000;animation:pop .22s var(--ease);font-size:13px}
+        @keyframes pop{from{transform:translateY(8px);opacity:0}to{transform:none;opacity:1}}
+        .toast .ic{width:8px;height:8px;border-radius:50%;margin-top:6px;flex:none;background:var(--c,var(--cyan))}
+        .toast.ok{--c:var(--ok)}.toast.warn{--c:var(--warn)}.toast.err{--c:var(--danger)}.toast.info{--c:var(--info)}
+        .reveal{opacity:0;transform:translateY(24px);transition:opacity .55s var(--ease),transform .55s var(--ease)}
+        .reveal.in{opacity:1;transform:none}
+        @media (prefers-reduced-motion:reduce){.reveal{opacity:1;transform:none}}
+        .boot-err{position:relative;z-index:20;max-width:660px;margin:16vh auto;padding:28px;border-radius:16px;border:1px solid rgba(255,77,94,.4);background:linear-gradient(150deg,#1e0c12,#080d18)}
+        .boot-err h2{font-size:22px;color:var(--danger);margin-bottom:12px}
+        .boot-err code{display:block;margin:14px 0;padding:12px;border-radius:9px;background:#050a12;border:1px solid var(--line);font-family:var(--mono);font-size:12.5px;color:var(--lime);white-space:pre}
+        .boot-err p{color:var(--muted);font-size:14px}
+        footer.foot{position:relative;z-index:10;padding:36px 0 60px;border-top:1px solid var(--line);margin-top:30px}
+        .foot-in{display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;font-family:var(--mono);font-size:11px;color:var(--faint)}
+        .foot-in b{color:var(--cyan)}
+        @media (max-width:900px){
+            .nav-links{position:fixed;top:var(--nav);left:0;right:0;flex-direction:column;gap:4px;padding:12px;background:#070c17;border-bottom:1px solid var(--line)}
+            .nl{padding:12px}
+            .burger{display:grid}
+            .nav-stat{display:none}
+            section{padding:52px 0}
+            .stage.core{height:320px}
+        }
+    </style>
+</head>
+<body>
+
+<div class="bg bg-mesh"></div>
+<div class="bg bg-blobs" id="blobs"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div></div>
+<div class="bg bg-scan"><i></i></div>
+<div class="bg bg-grain"></div>
+<div class="bg bg-vig"></div>
+
+<div id="boot-error" class="boot-err" hidden>
+    <h2>Не найден pulse.js</h2>
+    <p>Демо подключает библиотеку обычным скриптом. Положите <b>pulse.js</b> (сборка 3.x с <b>Pulse.mount</b>) рядом с этим HTML:</p>
+    <code>project/
+        ├── pulse.js
+        └── demo.html</code>
+    <p id="boot-detail">Точная причина — в консоли браузера.</p>
+</div>
+
+<div id="app">
+
+    <nav class="nav">
+        <div class="brand"><i class="dot"></i>PULSE<small>LAB</small></div>
+        <div class="nav-links" data-show="ui.menu">
+            <a class="nl ${ui.navClass:'signal'}" href="#signal" data-on-click="ui.go:'signal'">Пульс</a>
+            <a class="nl ${ui.navClass:'reactor'}" href="#reactor" data-on-click="ui.go:'reactor'">Реактор</a>
+            <a class="nl ${ui.navClass:'tasks'}" href="#tasks" data-on-click="ui.go:'tasks'">Задачи</a>
+            <a class="nl ${ui.navClass:'components'}" href="#components" data-on-click="ui.go:'components'">Компоненты</a>
+            <a class="nl ${ui.navClass:'forms'}" href="#forms" data-on-click="ui.go:'forms'">Формы</a>
+            <a class="nl ${ui.navClass:'lists'}" href="#lists" data-on-click="ui.go:'lists'">Списки</a>
+        </div>
+        <div class="nav-spacer"></div>
+        <div class="nav-stat">
+            <span><i>мут</i> <b data-text="metrics.mutations"></b></span>
+            <span><i>fps</i> <b class="${ui.fpsTone}" data-text="ui.fps"></b></span>
+            <span><i>мс</i> <b class="${ui.fpsTone}" data-text="ui.frameMs"></b></span>
+        </div>
+        <button class="icon-btn burger" data-click="ui.toggleMenu" title="Меню">≡</button>
+        <button class="icon-btn ${ui.soundOn}" data-click="ui.toggleSound" data-attr-title="ui.soundTitle">♪</button>
+        <button class="icon-btn ${ui.inspOn}" data-click="ui.toggleInspector" title="Инспектор">◧</button>
+    </nav>
+
+    <main>
+
+        <section id="signal" class="hero">
+            <div class="wrap">
+                <div class="hero-top">
+                    <div class="reveal">
+                        <div class="kicker">реактивная лаборатория</div>
+                        <h1>Каждая мутация<br><span class="g">видна глазом</span></h1>
+                        <p class="hero-lead">
+                            Осциллограф подключён к настоящим сторам через <b>Pulse.watch</b>. Сигнал рисуется мгновенно,
+                            счётчики коммитятся пакетом шесть раз в секунду, а рендер держит бюджет кадра:
+                            если он превышен — автоматически снижается плотность пикселей и число частиц.
+                        </p>
+                        <div class="hero-cta">
+                            <button class="btn primary" data-click="metrics.stress">Стресс-тест ×120</button>
+                            <button class="btn acid" data-click="metrics.batchDemo">Один batch</button>
+                            <button class="btn" data-click="metrics.tickDemo">nextTick</button>
+                            <button class="btn ghost" data-click="metrics.failDemo">Проверить ошибки</button>
+                        </div>
+                        <div class="legend">
+                            <span style="--c:var(--cyan)"><i></i>lab</span>
+                            <span style="--c:var(--lime)"><i></i>tasks</span>
+                            <span style="--c:var(--magenta)"><i></i>forms</span>
+                            <span style="--c:var(--amber)"><i></i>bench</span>
+                        </div>
+                    </div>
+                    <div class="reveal">
+                        <div class="stage scope" data-ref="scopeStage">
+                            <div class="stage-badge">осциллограф · <b>4 канала</b></div>
+                            <div class="stage-meter"><span>fps <b class="${ui.fpsTone}" data-text="ui.fps"></b></span></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="tiles reveal">
+                    <div class="tile" style="--c:var(--cyan)"><div class="k">мутаций</div><div class="v" data-text="metrics.mutations"></div><div class="s">с момента загрузки</div></div>
+                    <div class="tile" style="--c:var(--lime)"><div class="k">прогонов эффектов</div><div class="v" data-text="metrics.effectRuns"></div><div class="s">Pulse.effect</div></div>
+                    <div class="tile" style="--c:var(--magenta)"><div class="k">кадр</div><div class="v" data-text="ui.frameMs"></div><div class="s">мс · цель ≤ 16.7</div></div>
+                    <div class="tile" style="--c:var(--amber)"><div class="k">частиц в кадре</div><div class="v" data-text="ui.drawn"></div><div class="s" data-text="ui.scaleLabel"></div></div>
+                </div>
+            </div>
+        </section>
+
+        <section id="reactor">
+            <div class="wrap station">
+                <div class="station-side reveal">
+                    <div class="sec-num">02</div>
+                    <h2 class="sec-title">Реактор</h2>
+                    <p class="sec-desc">
+                        Кадр читает плоский снапшот стора, снятый одним <b>Pulse.effect</b>. Частицы — предрендеренные
+                        спрайты, плотность пикселей ограничена бюджетом. Включите «статичный фон» и сравните FPS:
+                        разница покажет вклад фоновых слоёв, а не реактивности.
+                    </p>
+                    <div class="chips">
+                        <span class="chip c">data-model.number</span><span class="chip l">Pulse.effect</span>
+                        <span class="chip m">$computed</span><span class="chip a">бюджет кадра</span><span class="chip v">toRaw</span>
+                    </div>
+                    <div class="panel tight" style="margin-top:16px">
+                        <div class="panel-h"><h3>Бюджет кадра</h3><div class="rule"></div><div class="tag" data-text="ui.govLabel"></div></div>
+                        <div class="kv"><span>кадр</span><b class="${ui.fpsTone}" data-text="ui.msLabel"></b></div>
+                        <div class="kv"><span>fps</span><b class="${ui.fpsTone}" data-text="ui.fps"></b></div>
+                        <div class="kv"><span>плотность пикселей</span><b data-text="ui.dprLabel"></b></div>
+                        <div class="kv"><span>частиц</span><b data-text="ui.drawn"></b></div>
+                        <div class="fpsbar"><i style="width:${ui.fpsPct}%"></i></div>
+                    </div>
+                </div>
+                <div class="reveal">
+                    <div class="stage core" data-ref="coreStage">
+                        <div class="stage-badge">ядро · <b data-text="lab.particleLabel"></b></div>
+                        <div class="stage-meter">
+                            <span>мс <b class="${ui.fpsTone}" data-text="ui.frameMs"></b></span>
+                            <span>dpr <b data-text="ui.dprLabel"></b></span>
+                        </div>
+                    </div>
+
+                    <div class="panel" style="margin-top:16px">
+                        <div class="panel-h"><h3>Пульт управления</h3><div class="rule"></div><div class="tag">live</div></div>
+                        <div class="ctl-grid">
+                            <label class="ctl"><span class="ctl-h"><span>масштаб</span><b data-text="lab.scaleLabel"></b></span>
+                                <input type="range" min="0.4" max="2" step="0.01" data-model.number="lab.scale" style="--fill:${lab.fill_scale}%"></label>
+                            <label class="ctl"><span class="ctl-h"><span>орбит</span><b data-text="lab.count"></b></span>
+                                <input type="range" min="3" max="14" step="1" data-model.number="lab.count" style="--fill:${lab.fill_count}%"></label>
+                            <label class="ctl"><span class="ctl-h"><span>плотность</span><b data-text="lab.density"></b></span>
+                                <input type="range" min="12" max="150" step="1" data-model.number="lab.density" style="--fill:${lab.fill_density}%"></label>
+                            <label class="ctl"><span class="ctl-h"><span>скорость</span><b data-text="lab.speedLabel"></b></span>
+                                <input type="range" min="0" max="2" step="0.01" data-model.number="lab.speed" style="--fill:${lab.fill_speed}%"></label>
+                            <label class="ctl"><span class="ctl-h"><span>турбулентность</span><b data-text="lab.turbLabel"></b></span>
+                                <input type="range" min="0" max="1" step="0.01" data-model.number="lab.turbulence" style="--fill:${lab.fill_turbulence}%"></label>
+                            <label class="ctl"><span class="ctl-h"><span>свечение</span><b data-text="lab.glowLabel"></b></span>
+                                <input type="range" min="0" max="1" step="0.01" data-model.number="lab.glow" style="--fill:${lab.fill_glow}%"></label>
+                            <label class="ctl"><span class="ctl-h"><span>вращение</span><b data-text="lab.spinLabel"></b></span>
+                                <input type="range" min="-1" max="1" step="0.01" data-model.number="lab.spin" style="--fill:${lab.fill_spin}%"></label>
+                            <label class="ctl"><span class="ctl-h"><span>оттенок</span><b data-text="lab.hueLabel"></b></span>
+                                <input type="range" min="0" max="360" step="1" data-model.number="lab.hue" style="--fill:${lab.fill_hue}%"></label>
+                        </div>
+
+                        <div class="panel-h" style="margin:6px 0 12px"><h3>Рендер и производительность</h3><div class="rule"></div><div class="tag" data-text="ui.govLabel"></div></div>
+                        <div class="ctl-grid">
+                            <label class="ctl"><span class="ctl-h"><span>лимит частиц</span><b data-text="lab.maxParticles"></b></span>
+                                <input type="range" min="200" max="2000" step="50" data-model.number="lab.maxParticles" style="--fill:${lab.fill_maxParticles}%"></label>
+                            <label class="ctl"><span class="ctl-h"><span>плотность рендера</span><b data-text="lab.renderLabel"></b></span>
+                                <input type="range" min="0.5" max="1" step="0.05" data-model.number="lab.renderScale" style="--fill:${lab.fill_renderScale}%"></label>
+                            <label class="ctl"><span class="lbl">качество</span><span class="sel"><select class="inp" data-model="lab.quality">
+                <option value="low">low — 1× DPR, без следов</option>
+                <option value="medium">medium — 1.25× DPR</option>
+                <option value="high">high — до 1.5× DPR</option>
+              </select></span></label>
+                            <label class="ctl"><span class="lbl">палитра</span><span class="sel"><select class="inp" data-model="lab.palette">
+                <option value="signal">signal — циан / лайм</option><option value="magma">magma — магента / янтарь</option>
+                <option value="ice">ice — синий / фиолет</option><option value="acid">acid — лайм / циан</option>
+              </select></span></label>
+                            <div class="ctl"><span class="lbl">слои</span>
+                                <label class="sw"><span>следы частиц</span><input type="checkbox" data-model="lab.trails"></label>
+                                <label class="sw"><span>полярная сетка</span><input type="checkbox" data-model="lab.grid"></label>
+                                <label class="sw"><span>каркас вместо точек</span><input type="checkbox" data-model="lab.wireframe"></label>
+                            </div>
+                            <div class="ctl"><span class="lbl">нагрузка</span>
+                                <label class="sw"><span>статичный фон</span><input type="checkbox" data-model="lab.calm"></label>
+                                <label class="sw"><span>заморозить движение</span><input type="checkbox" data-model="lab.paused"></label>
+                                <label class="ctl" style="margin-top:2px"><span class="lbl">акцент ядра</span><input type="color" data-model="lab.coreColor"></label>
+                            </div>
+                        </div>
+
+                        <div class="btn-row" style="margin-top:6px">
+                            <button class="btn primary" data-click="lab.randomize">Рандом</button>
+                            <button class="btn" data-click="lab.reset">Сброс</button>
+                            <button class="btn acid" data-click="lab.exportPng">Экспорт PNG</button>
+                            <button class="btn ghost" data-click="lab.exportJson">Экспорт JSON</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section id="tasks">
+            <div class="wrap station">
+                <div class="station-side reveal">
+                    <div class="sec-num">03</div>
+                    <h2 class="sec-title">Задачи</h2>
+                    <p class="sec-desc">
+                        Полный CRUD-срез: поиск, фильтры, сортировка, множественный выбор, перетаскивание,
+                        панель деталей, сохранённые виды и отмена удаления. Каждый чекбокс — элемент массива в <b>data-model</b>.
+                    </p>
+                    <div class="chips">
+                        <span class="chip c">data-for + data-key</span><span class="chip l">data-model массив</span>
+                        <span class="chip m">drag &amp; drop</span><span class="chip a">undo</span><span class="chip v">drawer</span>
+                    </div>
+                    <div class="panel tight" style="margin-top:16px">
+                        <div class="panel-h"><h3>Прогресс</h3><div class="rule"></div><div class="tag" data-text="tasks.progressLabel"></div></div>
+                        <div class="progress"><i style="width:${tasks.progressPct}%"></i></div>
+                        <div class="kv"><span>всего</span><b data-text="tasks.total"></b></div>
+                        <div class="kv"><span>активных</span><b data-text="tasks.activeCount"></b></div>
+                        <div class="kv"><span>готово</span><b data-text="tasks.doneCount"></b></div>
+                        <div class="kv"><span>выбрано</span><b data-text="tasks.selCount"></b></div>
+                    </div>
+                </div>
+                <div class="reveal">
+                    <div class="panel">
+                        <div class="panel-h"><h3>Бэклог фреймворка</h3><div class="rule"></div><div class="tag" data-text="tasks.visibleLabel"></div></div>
+                        <div class="undo" data-if="tasks.canUndo">
+                            <span data-text="tasks.undoLabel"></span>
+                            <button class="btn tiny acid" data-click="tasks.undoLast">Отменить</button>
+                            <button class="btn tiny ghost" data-click="tasks.dismissUndo">✕</button>
+                        </div>
+                        <div class="toolbar">
+                            <input class="inp" placeholder="поиск по названию и заметкам…" data-model="tasks.q">
+                            <span class="sel"><select class="inp" data-model="tasks.filter"><option value="all">все статусы</option><option value="active">активные</option><option value="done">готовые</option></select></span>
+                            <span class="sel"><select class="inp" data-model="tasks.tag"><option value="all">все области</option><option value="ядро">ядро</option><option value="шаблоны">шаблоны</option><option value="компоненты">компоненты</option><option value="планировщик">планировщик</option><option value="DX">DX</option></select></span>
+                            <span class="sel"><select class="inp" data-model="tasks.sort"><option value="manual">вручную</option><option value="priority">по приоритету</option><option value="title">по алфавиту</option><option value="new">сначала новые</option></select></span>
+                        </div>
+                        <div class="bulk" data-show="tasks.hasSelection">
+                            <span class="n">выбрано: <b data-text="tasks.selCount"></b></span>
+                            <button class="btn tiny acid" data-click="tasks.doneSelected">Отметить готовыми</button>
+                            <button class="btn tiny danger" data-click="tasks.removeSelected">Удалить</button>
+                            <button class="btn tiny ghost" data-click="tasks.clearSel">Снять выбор</button>
+                        </div>
+                        <div class="btn-row" style="margin-bottom:12px">
+                            <button class="btn tiny" data-click="tasks.toggleAll" data-text="tasks.allLabel"></button>
+                            <button class="btn tiny ghost" data-click="tasks.resetFilters">Сбросить фильтры</button>
+                        </div>
+                        <p class="empty" data-if="tasks.empty">Ничего не найдено — измените запрос или фильтры.</p>
+                        <ul class="task-list" data-if-not="tasks.empty">
+                            <li class="row" data-for="tasks.visible" data-item="task" data-key="task.id"
+                                data-class="tasks.rowClass:task" data-id="${task.id}" draggable="true"
+                                data-on-dragstart="tasks.dragStart:task,$event" data-on-dragover.prevent="tasks.dragOver:task"
+                                data-on-dragleave="tasks.dragLeave:task" data-on-drop.prevent="tasks.drop:task" data-on-dragend="tasks.dragEnd">
+                                <span class="t-grip">⠿</span>
+                                <label class="cb"><input type="checkbox" value="${task.id}" data-model="tasks.selected"></label>
+                                <div class="t-main" data-on-dblclick="tasks.open:task">
+                                    <div class="t-title">${task.title}</div>
+                                    <div class="t-meta">
+                                        <span class="prio ${task.priority}" data-text="tasks.prioLabel:task"></span>
+                                        <span class="t-tag">${task.tag}</span><span>${task.id}</span>
+                                    </div>
+                                </div>
+                                <div class="t-acts">
+                                    <button class="btn tiny" data-click="tasks.toggleDone:task" data-text="tasks.doneLabel:task"></button>
+                                    <button class="btn tiny ghost" data-click="tasks.open:task">→</button>
+                                    <button class="btn tiny danger" data-click="tasks.remove:task">✕</button>
+                                </div>
+                            </li>
+                        </ul>
+                        <div class="panel-h" style="margin:18px 0 8px"><h3>Новая задача</h3><div class="rule"></div></div>
+                        <form class="toolbar" style="grid-template-columns:1.6fr .7fr .7fr auto;margin-bottom:0" data-on-submit.prevent="tasks.add">
+                            <input class="inp" placeholder="что нужно сделать?" data-model="tasks.draft">
+                            <span class="sel"><select class="inp" data-model="tasks.draftTag"><option value="ядро">ядро</option><option value="шаблоны">шаблоны</option><option value="компоненты">компоненты</option><option value="планировщик">планировщик</option><option value="DX">DX</option></select></span>
+                            <span class="sel"><select class="inp" data-model="tasks.draftPrio"><option value="critical">critical</option><option value="high">high</option><option value="mid">mid</option><option value="low">low</option></select></span>
+                            <button class="btn primary" type="submit" data-attr-disabled="tasks.draftEmpty">Добавить</button>
+                        </form>
+                        <div class="panel-h" style="margin:18px 0 0"><h3>Сохранённые виды</h3><div class="rule"></div></div>
+                        <div class="views"><button class="view-btn" data-for="tasks.views" data-item="v" data-key="v.name" data-click="tasks.applyView:v">${v.name}</button></div>
+                        <div class="btn-row" style="margin-top:10px">
+                            <input class="inp" style="max-width:230px" placeholder="имя вида…" data-model="tasks.viewName">
+                            <button class="btn tiny" data-click="tasks.saveView" data-attr-disabled="tasks.viewNameEmpty">Сохранить текущий</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section id="components">
+            <div class="wrap station">
+                <div class="station-side reveal">
+                    <div class="sec-num">04</div>
+                    <h2 class="sec-title">Компоненты</h2>
+                    <p class="sec-desc">Пропсы с валидацией текут вниз, <b>$emit</b> поднимает события наверх, слоты живут в скоупе родителя, <b>$provide / $inject</b> проходит сквозь них, локальное состояние изолировано.</p>
+                    <div class="chips">
+                        <span class="chip c">$props + validator</span><span class="chip l">$emit</span><span class="chip m">slot / data-let</span>
+                        <span class="chip a">$value</span><span class="chip v">lifecycle</span><span class="chip c">$provide</span>
+                    </div>
+                    <div class="panel tight" style="margin-top:16px">
+                        <div class="panel-h"><h3>Журнал событий</h3><div class="rule"></div><button class="btn tiny ghost" data-click="demo.clearLogs">очистить</button></div>
+                        <ul class="log"><li data-for="demo.events" data-item="e" data-key="e.id" style="--c:var(--magenta)"><span class="t">${e.t}</span><span class="m">${e.msg}</span></li></ul>
+                        <div class="panel-h" style="margin:14px 0 8px"><h3>Жизненный цикл</h3><div class="rule"></div></div>
+                        <ul class="log"><li data-for="demo.life" data-item="l" data-key="l.id" style="--c:var(--lime)"><span class="t">${l.t}</span><span class="m">${l.msg}</span></li></ul>
+                    </div>
+                </div>
+                <div class="reveal grid2">
+                    <div class="panel">
+                        <div class="panel-h"><h3>Пропсы → компонент</h3><div class="rule"></div><div class="tag">one-way</div></div>
+                        <pulse-gauge data-prop-value="demo.gaugeValue" data-prop-max="demo.gaugeMax" data-prop-label="'загрузка ядра'" data-prop-tone="demo.gaugeTone"></pulse-gauge>
+                        <div style="height:10px"></div>
+                        <pulse-gauge data-prop-value="demo.gaugeDone" data-prop-max="demo.gaugeMax" data-prop-label="'покрытие тестами'" data-prop-tone="'lime'"></pulse-gauge>
+                        <label class="ctl" style="margin-top:14px"><span class="ctl-h"><span>value</span><b data-text="demo.gaugeValue"></b></span>
+                            <input type="range" min="0" max="120" step="1" data-model.number="demo.gaugeValue" style="--fill:${demo.fill_gaugeValue}%"></label>
+                        <label class="ctl"><span class="ctl-h"><span>max</span><b data-text="demo.gaugeMax"></b></span>
+                            <input type="range" min="20" max="200" step="1" data-model.number="demo.gaugeMax" style="--fill:${demo.fill_gaugeMax}%"></label>
+                        <span class="lbl">tone</span>
+                        <span class="sel"><select class="inp" data-model="demo.gaugeTone"><option value="cyan">cyan</option><option value="lime">lime</option><option value="magenta">magenta</option><option value="amber">amber</option></select></span>
+                    </div>
+                    <div class="panel">
+                        <div class="panel-h"><h3>Слоты и $emit</h3><div class="rule"></div><div class="tag">named + fallback</div></div>
+                        <pulse-card data-prop-title="'карточка A'" data-prop-tone="'cyan'" data-on-action="demo.onCard:$event">
+                            <template data-slot="head">заголовок из родителя</template>
+                            Содержимое дефолтного слота монтируется в родительском скоупе — здесь работает <b>${demo.fieldValue}</b>.
+                            <template data-slot="foot"><span class="chip l">footer-слот</span></template>
+                        </pulse-card>
+                        <div style="height:12px"></div>
+                        <pulse-card data-prop-title="'карточка B'" data-prop-tone="'magenta'" data-on-action="demo.onCard:$event"></pulse-card>
+                        <p class="sec-desc" style="margin-top:10px;font-size:12px">У карточки B слоты не переданы — рендерится fallback самого компонента.</p>
+                    </div>
+                    <div class="panel">
+                        <div class="panel-h"><h3>Двусторонний $value</h3><div class="rule"></div><div class="tag">data-model</div></div>
+                        <pulse-field data-prop-label="'поле компонента'" data-prop-placeholder="'печатайте здесь…'" data-model="demo.fieldValue"></pulse-field>
+                        <div class="kv" style="margin-top:12px"><span>значение в родителе</span><b data-text="demo.fieldLabel"></b></div>
+                        <div class="btn-row" style="margin-top:10px">
+                            <button class="btn tiny" data-click="demo.setField:'реактивность'">задать из родителя</button>
+                            <button class="btn tiny ghost" data-click="demo.setField:''">очистить</button>
+                        </div>
+                    </div>
+                    <div class="panel">
+                        <div class="panel-h"><h3>Изоляция и lifecycle</h3><div class="rule"></div><div class="tag">$init → $unmounted</div></div>
+                        <label class="sw"><span>смонтировать счётчики</span><input type="checkbox" data-model="demo.showCounters"></label>
+                        <div data-if="demo.showCounters">
+                            <pulse-counter data-prop-label="'A'"></pulse-counter>
+                            <div style="height:8px"></div>
+                            <pulse-counter data-prop-label="'B'"></pulse-counter>
+                        </div>
+                        <p class="empty" data-if-not="demo.showCounters" style="padding:20px">Счётчики размонтированы — смотрите журнал хуков.</p>
+                    </div>
+                    <div class="panel">
+                        <div class="panel-h"><h3>provide / inject</h3><div class="rule"></div><div class="tag">сквозь слоты</div></div>
+                        <span class="lbl">тема провайдера</span>
+                        <span class="sel" style="margin-bottom:12px"><select class="inp" data-model="demo.theme"><option value="cyan">cyan</option><option value="lime">lime</option><option value="magenta">magenta</option><option value="amber">amber</option></select></span>
+                        <pulse-theme><pulse-chip></pulse-chip><pulse-chip></pulse-chip></pulse-theme>
+                        <p class="sec-desc" style="margin-top:10px;font-size:12px">Чипы лежат в слоте провайдера, но получают тему через <b>$inject</b> — по дереву компонентов.</p>
+                    </div>
+                    <div class="panel">
+                        <div class="panel-h"><h3>Scoped-слот</h3><div class="rule"></div><div class="tag">data-let</div></div>
+                        <pulse-list data-prop-rows="demo.chips">
+                            <template data-slot="row"><span class="chip v">${i}</span><span style="flex:1">${row.label}</span><button class="btn tiny ghost" data-click="demo.removeChip:row">✕</button></template>
+                        </pulse-list>
+                        <div class="btn-row" style="margin-top:10px">
+                            <button class="btn tiny" data-click="demo.addChip">Добавить строку</button>
+                            <button class="btn tiny ghost" data-click="demo.shuffleChips">Перемешать</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section id="forms">
+            <div class="wrap station">
+                <div class="station-side reveal">
+                    <div class="sec-num">05</div>
+                    <h2 class="sec-title">Формы</h2>
+                    <p class="sec-desc">Все ветки <b>data-model</b>: текст, <b>.trim</b>, <b>.number</b>, <b>.lazy</b>, textarea, одиночный чекбокс, группа на массив, radio, select и multiple. Справа — живой слепок через <b>toRaw</b>.</p>
+                    <div class="chips"><span class="chip c">.trim</span><span class="chip l">.number</span><span class="chip m">.lazy</span><span class="chip a">checkbox-группа</span><span class="chip v">multiple</span></div>
+                    <div class="btn-row" style="margin-top:16px">
+                        <button class="btn tiny primary" data-click="forms.fill">Заполнить примером</button>
+                        <button class="btn tiny ghost" data-click="forms.reset">Сбросить</button>
+                    </div>
+                </div>
+                <div class="reveal grid2">
+                    <div class="panel">
+                        <div class="panel-h"><h3>Поля</h3><div class="rule"></div><div class="tag">input / change</div></div>
+                        <label class="ctl"><span class="lbl">обычный текст</span><input class="inp" data-model="forms.name" placeholder="Имя"></label>
+                        <label class="ctl"><span class="lbl">.trim — обрезает пробелы</span><input class="inp" data-model.trim="forms.trimmed" placeholder="  пробелы по краям  "></label>
+                        <label class="ctl"><span class="lbl">.number — приводит к числу</span><input class="inp" type="number" data-model.number="forms.age" placeholder="42"></label>
+                        <label class="ctl"><span class="lbl">.lazy — только по change</span><input class="inp" data-model.lazy="forms.lazy" placeholder="печатайте и уберите фокус"></label>
+                        <label class="ctl"><span class="lbl">textarea</span><textarea class="inp" data-model="forms.bio" placeholder="пара строк о себе"></textarea></label>
+                        <label class="ctl"><span class="ctl-h"><span>range</span><b data-text="forms.level"></b></span>
+                            <input type="range" min="0" max="100" step="1" data-model.number="forms.level" style="--fill:${forms.fill_level}%"></label>
+                    </div>
+                    <div class="panel">
+                        <div class="panel-h"><h3>Выборы</h3><div class="rule"></div><div class="tag">boolean / array</div></div>
+                        <label class="cb" style="margin-bottom:14px"><input type="checkbox" data-model="forms.agree"> согласен с условиями</label>
+                        <span class="lbl">группа чекбоксов → массив</span>
+                        <div style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:16px">
+                            <label class="cb"><input type="checkbox" value="js" data-model="forms.tags"> js</label>
+                            <label class="cb"><input type="checkbox" value="css" data-model="forms.tags"> css</label>
+                            <label class="cb"><input type="checkbox" value="wasm" data-model="forms.tags"> wasm</label>
+                            <label class="cb"><input type="checkbox" value="svg" data-model="forms.tags"> svg</label>
+                        </div>
+                        <span class="lbl">radio</span>
+                        <div style="display:flex;gap:14px;margin-bottom:16px">
+                            <label class="cb"><input type="radio" name="plan" value="free" data-model="forms.plan"> free</label>
+                            <label class="cb"><input type="radio" name="plan" value="pro" data-model="forms.plan"> pro</label>
+                            <label class="cb"><input type="radio" name="plan" value="team" data-model="forms.plan"> team</label>
+                        </div>
+                        <div class="grid2" style="gap:12px">
+                            <label><span class="lbl">select</span><span class="sel"><select class="inp" data-model="forms.city"><option value="msk">Москва</option><option value="spb">Санкт-Петербург</option><option value="kzn">Казань</option><option value="nsk">Новосибирск</option></select></span></label>
+                            <label><span class="lbl">select multiple</span><select class="inp" multiple size="4" data-model="forms.cities"><option value="msk">Москва</option><option value="spb">Санкт-Петербург</option><option value="kzn">Казань</option><option value="nsk">Новосибирск</option></select></label>
+                        </div>
+                        <div class="panel-h" style="margin:18px 0 8px"><h3>Слепок модели</h3><div class="rule"></div><div class="tag">toRaw</div></div>
+                        <pre class="json" data-text="forms.json"></pre>
+                        <div class="mirror">
+                            <span class="chip c">тип age: <b data-text="forms.ageType"></b></span>
+                            <span class="chip l">тегов: <b data-text="forms.tagCount"></b></span>
+                            <span class="chip m">городов: <b data-text="forms.cityCount"></b></span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section id="lists">
+            <div class="wrap station">
+                <div class="station-side reveal">
+                    <div class="sec-num">06</div>
+                    <h2 class="sec-title">Списки</h2>
+                    <p class="sec-desc">Наберите текст в полях строк, затем перемешайте. В keyed-режиме текст переедет вместе с записью, в позиционном — останется на месте. «Проверить узлы» сравнивает ссылки на DOM до и после.</p>
+                    <div class="chips"><span class="chip c">data-key</span><span class="chip l">переиспользование DOM</span><span class="chip m">фокус</span><span class="chip a">nextTick + тайминг</span></div>
+                    <div class="panel tight" style="margin-top:16px">
+                        <div class="kv"><span>строк</span><b data-text="bench.count"></b></div>
+                        <div class="kv"><span>операция</span><b data-text="bench.lastOp"></b></div>
+                        <div class="kv"><span>время</span><b data-text="bench.msLabel"></b></div>
+                    </div>
+                </div>
+                <div class="reveal">
+                    <div class="panel">
+                        <div class="panel-h"><h3>Режим реконсиляции</h3><div class="rule"></div><div class="tag">A / B</div></div>
+                        <div class="mode">
+                            <button class="btn ${bench.keyedOn}" data-click="bench.setKeyed:true">keyed — data-key</button>
+                            <button class="btn ${bench.unkeyedOn}" data-click="bench.setKeyed:false">позиционный</button>
+                        </div>
+                        <label class="ctl"><span class="ctl-h"><span>размер списка</span><b data-text="bench.n"></b></span>
+                            <input type="range" min="50" max="600" step="10" data-model.lazy.number="bench.n" data-on-change="bench.rebuild" style="--fill:${bench.fill_n}%"></label>
+                        <div class="btn-row" style="margin-bottom:12px">
+                            <button class="btn tiny primary" data-click="bench.verify">Проверить узлы</button>
+                            <button class="btn tiny" data-click="bench.reverse">Реверс</button>
+                            <button class="btn tiny" data-click="bench.shuffle">Перемешать</button>
+                            <button class="btn tiny" data-click="bench.insert">Вставить в середину</button>
+                            <button class="btn tiny" data-click="bench.removeRandom">Удалить случайный</button>
+                            <button class="btn tiny acid" data-click="bench.touchOne">Изменить одну строку</button>
+                            <button class="btn tiny ghost" data-click="bench.rebuild">Пересобрать</button>
+                        </div>
+                        <p class="report ${bench.reportTone}" data-text="bench.report"></p>
+                        <div style="height:12px"></div>
+                        <ul class="bench-list" data-ref="benchList" data-if="bench.keyed">
+                            <li class="bench-row" data-for="bench.rows" data-item="row" data-key="row.id" data-id="${row.id}">
+                                <span class="id">${row.id}</span><span class="lb">${row.label}</span><input placeholder="ваш текст…">
+                            </li>
+                        </ul>
+                        <ul class="bench-list" data-ref="benchList" data-else>
+                            <li class="bench-row" data-for="bench.rows" data-item="row" data-id="${row.id}">
+                                <span class="id">${row.id}</span><span class="lb">${row.label}</span><input placeholder="ваш текст…">
+                            </li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <footer class="foot">
+            <div class="wrap foot-in">
+                <span>PULSE LAB · демонстрация <b data-text="ui.version"></b></span>
+                <span>эффектов: <b data-text="metrics.effectCount"></b> · подписок: <b data-text="metrics.watcherCount"></b></span>
+                <span>рендер: <b data-text="ui.govLabel"></b></span>
+            </div>
+        </footer>
+    </main>
+
+    <div class="scrim" data-if="tasks.openTask" data-click="tasks.close"></div>
+    <aside class="drawer" data-if="tasks.openTask">
+        <div class="drawer-h"><h3>Карточка задачи</h3><span class="chip c" data-text="tasks.openId"></span><button class="icon-btn" data-click="tasks.close">✕</button></div>
+        <div class="drawer-b">
+            <label class="ctl"><span class="lbl">название</span><input class="inp" data-model="tasks.openTask.title"></label>
+            <div class="grid2" style="gap:12px">
+                <label><span class="lbl">приоритет</span><span class="sel"><select class="inp" data-model="tasks.openTask.priority"><option value="critical">critical</option><option value="high">high</option><option value="mid">mid</option><option value="low">low</option></select></span></label>
+                <label><span class="lbl">область</span><span class="sel"><select class="inp" data-model="tasks.openTask.tag"><option value="ядро">ядро</option><option value="шаблоны">шаблоны</option><option value="компоненты">компоненты</option><option value="планировщик">планировщик</option><option value="DX">DX</option></select></span></label>
+            </div>
+            <label class="ctl" style="margin-top:12px"><span class="lbl">заметки</span><textarea class="inp" data-model="tasks.openTask.notes" placeholder="детали реализации"></textarea></label>
+            <label class="sw"><span>готово</span><input type="checkbox" data-model="tasks.openTask.done"></label>
+            <div class="kv"><span>создана</span><b data-text="tasks.openCreated"></b></div>
+            <div class="kv"><span>идентификатор</span><b data-text="tasks.openId"></b></div>
+            <p class="sec-desc" style="margin-top:14px;font-size:12px">Правки применяются к записи стора мгновенно — список слева обновляется в том же пакете.</p>
+        </div>
+        <div class="drawer-f">
+            <button class="btn acid" data-click="tasks.toggleOpenDone" data-text="tasks.openDoneLabel"></button>
+            <button class="btn danger" data-click="tasks.removeOpen">Удалить</button>
+            <button class="btn ghost" style="margin-left:auto" data-click="tasks.close">Закрыть</button>
+        </div>
+    </aside>
+
+    <aside class="dock" data-show="ui.inspector">
+        <div class="dock-h"><h3>Инспектор</h3><span class="chip c" data-text="metrics.lastPath"></span><button class="icon-btn" data-click="ui.toggleInspector">✕</button></div>
+        <div class="dock-b">
+            <div class="dock-sec">
+                <h4>Планировщик</h4>
+                <div class="mini-tiles">
+                    <div class="mini" style="--c:var(--cyan)"><div class="k">мутаций</div><div class="v" data-text="metrics.mutations"></div></div>
+                    <div class="mini" style="--c:var(--lime)"><div class="k">прогонов</div><div class="v" data-text="metrics.effectRuns"></div></div>
+                    <div class="mini" style="--c:var(--magenta)"><div class="k">пакет, мс</div><div class="v" data-text="metrics.lastBatchMs"></div></div>
+                    <div class="mini" style="--c:var(--amber)"><div class="k">fps</div><div class="v" data-text="ui.fps"></div></div>
+                </div>
+            </div>
+            <div class="dock-sec">
+                <h4>Бюджет кадра</h4>
+                <div class="kv"><span>кадр</span><b class="${ui.fpsTone}" data-text="ui.msLabel"></b></div>
+                <div class="kv"><span>плотность пикселей</span><b data-text="ui.dprLabel"></b></div>
+                <div class="kv"><span>частиц</span><b data-text="ui.drawn"></b></div>
+                <div class="kv"><span>режим</span><b data-text="ui.govLabel"></b></div>
+                <div class="fpsbar"><i style="width:${ui.fpsPct}%"></i></div>
+                <div class="btn-row" style="margin-top:10px">
+                    <button class="btn tiny" data-click="lab.toggleCalm" data-text="lab.calmLabel"></button>
+                    <button class="btn tiny ghost" data-click="lab.resetPerf">Сбросить авто</button>
+                </div>
+            </div>
+            <div class="dock-sec">
+                <h4>Каналы сторов</h4>
+                <div class="bars">
+                    <div class="bar-row" style="--c:var(--cyan)"><span class="nm">lab</span><span class="bar-track"><i style="width:${metrics.bar_lab}%"></i></span><span class="vl" data-text="metrics.channels.lab"></span></div>
+                    <div class="bar-row" style="--c:var(--lime)"><span class="nm">tasks</span><span class="bar-track"><i style="width:${metrics.bar_tasks}%"></i></span><span class="vl" data-text="metrics.channels.tasks"></span></div>
+                    <div class="bar-row" style="--c:var(--magenta)"><span class="nm">forms</span><span class="bar-track"><i style="width:${metrics.bar_forms}%"></i></span><span class="vl" data-text="metrics.channels.forms"></span></div>
+                    <div class="bar-row" style="--c:var(--amber)"><span class="nm">bench</span><span class="bar-track"><i style="width:${metrics.bar_bench}%"></i></span><span class="vl" data-text="metrics.channels.bench"></span></div>
+                </div>
+            </div>
+            <div class="dock-sec"><h4>Пользовательские эффекты</h4><div data-ref="effectTable"></div></div>
+            <div class="dock-sec">
+                <h4>Журнал мутаций · коммит 6 Гц</h4>
+                <ul class="log" style="max-height:220px">
+                    <li data-for="metrics.log" data-item="rec" data-key="rec.id" style="--c:${rec.color}"><span class="t">${rec.t}</span><span class="m">${rec.path} → ${rec.value}</span></li>
+                </ul>
+            </div>
+            <div class="dock-sec" data-show="metrics.hasErrors">
+                <h4>Ошибки (перехвачены)</h4>
+                <ul class="log"><li data-for="metrics.errors" data-item="err" data-key="err.id" style="--c:var(--danger)"><span class="t">${err.t}</span><span class="m">${err.msg}</span></li></ul>
+            </div>
+            <div class="dock-sec"><h4>Действия</h4><div class="btn-row">
+                    <button class="btn tiny" data-click="metrics.clearLog">Очистить журнал</button>
+                    <button class="btn tiny ghost" data-click="metrics.stress">Нагрузка</button>
+                </div></div>
+        </div>
+    </aside>
+
+    <div class="toasts"><div class="toast ${t.tone}" data-for="ui.toasts" data-item="t" data-key="t.id"><i class="ic"></i><span>${t.msg}</span></div></div>
+
+</div>
+
+<noscript><div class="boot-err"><h2>Нужен JavaScript</h2><p>Демонстрация реактивности требует включённого JavaScript.</p></div></noscript>
+
+<script src="pulse.js"></script>
+<script>
+    (function () {
+        'use strict';
+
+        var P = window.Pulse;
+        if (!P || typeof P.state !== 'function' || typeof P.mount !== 'function') {
+            document.getElementById('app').style.display = 'none';
+            document.getElementById('boot-error').hidden = false;
+            document.getElementById('boot-detail').textContent = !window.Pulse
+                ? 'window.Pulse отсутствует: pulse.js не загрузился либо это сборка без UMD-экспорта.'
+                : 'Найден Pulse без mount()/state() — требуется сборка 3.x.';
+            return;
+        }
+        P.config.autoMount = false;
+
+        function clamp(v,a,b){ return v<a?a:v>b?b:v; }
+        function stamp(){ var d=new Date(); return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')+':'+String(d.getSeconds()).padStart(2,'0'); }
+        function fmt(v){
+            if (v==null) return 'null';
+            if (Array.isArray(v)) return '['+v.length+']';
+            if (typeof v==='object') return '{…}';
+            var s=String(v); return s.length>20 ? s.slice(0,19)+'…' : s;
+        }
+        function download(name,text,mime){
+            var url=URL.createObjectURL(new Blob([text],{type:mime||'text/plain'}));
+            var a=document.createElement('a'); a.href=url; a.download=name; a.click();
+            setTimeout(function(){ URL.revokeObjectURL(url); },1500);
+        }
+        function esc(s){ return String(s).replace(/[&<>"]/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+
+        /* ---------- шина сигнала (вне реактивности) ---------- */
+        var CH=['lab','tasks','forms','bench'];
+        var CH_COLOR={lab:'#22e6ff',tasks:'#b6ff3d',forms:'#ff2fa8',bench:'#ffb020'};
+        var SIGNAL={ buf:{}, cap:150, spike:function(ch){ var b=this.buf[ch]; b.push(1); if(b.length>this.cap) b.shift(); } };
+        CH.forEach(function(c){ SIGNAL.buf[c]=new Array(SIGNAL.cap).fill(0); });
+
+        var EFFECT_RUNS=0, EFFECTS=[];
+        function tracked(name,fn){ var rec={name:name,runs:0}; EFFECTS.push(rec); return P.effect(function(){ rec.runs++; EFFECT_RUNS++; fn(); }); }
+
+        var AUDIO={ctx:null,on:false,last:0};
+        function blip(ch){
+            if(!AUDIO.on||!AUDIO.ctx) return;
+            var now=AUDIO.ctx.currentTime;
+            if(now-AUDIO.last<0.08) return;
+            AUDIO.last=now;
+            var base={lab:520,tasks:660,forms:440,bench:330}[ch]||480;
+            var o=AUDIO.ctx.createOscillator(),g=AUDIO.ctx.createGain(),f=AUDIO.ctx.createBiquadFilter();
+            o.type='triangle'; o.frequency.setValueAtTime(base,now); o.frequency.exponentialRampToValueAtTime(base*0.6,now+0.1);
+            f.type='bandpass'; f.frequency.value=base*1.4; f.Q.value=3;
+            g.gain.setValueAtTime(0.0001,now); g.gain.exponentialRampToValueAtTime(0.05,now+0.008); g.gain.exponentialRampToValueAtTime(0.0001,now+0.15);
+            o.connect(f); f.connect(g); g.connect(AUDIO.ctx.destination); o.start(now); o.stop(now+0.17);
+        }
+
+        /* ---------- аккумулятор метрик ---------- */
+        var HIT={ total:0, ch:{lab:0,tasks:0,forms:0,bench:0}, queue:[], seq:0, last:'—', structural:false, headDirty:false };
+        function hit(ch,path,value){
+            HIT.total++; HIT.ch[ch]++; HIT.last=path;
+            SIGNAL.spike(ch); blip(ch);
+            var head=HIT.queue[0], v=fmt(value);
+            if(head && head.path===path){ head.value=v; head.t=stamp(); HIT.headDirty=true; }
+            else {
+                HIT.seq++;
+                HIT.queue.unshift({ id:'m'+HIT.seq, t:stamp(), path:path, value:v, color:CH_COLOR[ch] });
+                if(HIT.queue.length>16) HIT.queue.pop();
+                HIT.structural=true;
+            }
+        }
+
+        /* ---------- сторы ---------- */
+        var RANGES={ scale:[0.4,2], count:[3,14], density:[12,150], speed:[0,2], turbulence:[0,1], glow:[0,1],
+            spin:[-1,1], hue:[0,360], maxParticles:[200,2000], renderScale:[0.5,1] };
+        var PALETTES={ signal:[186,84,300], magma:[330,32,268], ice:[206,258,174], acid:[84,168,300] };
+
+        var labComputed={
+            scaleLabel:function(){ return this.scale.toFixed(2)+'×'; },
+            speedLabel:function(){ return this.speed.toFixed(2); },
+            turbLabel:function(){ return Math.round(this.turbulence*100)+'%'; },
+            glowLabel:function(){ return Math.round(this.glow*100)+'%'; },
+            spinLabel:function(){ return this.spin.toFixed(2); },
+            hueLabel:function(){ return Math.round(this.hue)+'°'; },
+            renderLabel:function(){ return Math.round(this.renderScale*100)+'%'; },
+            particleLabel:function(){ return this.count+'×'+this.density+' · лимит '+this.maxParticles; },
+            calmLabel:function(){ return this.calm ? 'Вернуть живой фон' : 'Статичный фон'; }
+        };
+        Object.keys(RANGES).forEach(function(k){
+            labComputed['fill_'+k]=function(){ var r=RANGES[k]; return clamp(((Number(this[k])-r[0])/(r[1]-r[0]))*100,0,100).toFixed(1); };
+        });
+
+        var lab=P.state({
+            scale:1, count:7, density:56, speed:0.6, turbulence:0.35, glow:0.7, spin:0.25, hue:186,
+            palette:'signal', coreColor:'#22e6ff', wireframe:false, grid:true, quality:'high',
+            maxParticles:800, renderScale:1, trails:true, calm:false, paused:false,
+            $computed:labComputed,
+            toggleCalm:function(){ this.calm=!this.calm; ui.toast(this.calm?'Фон статичен — сравните FPS':'Фон снова живой','info'); },
+            resetPerf:function(){ AUTO.scale=1; AUTO.detail=1; AUTO.trails=true; applyAllSizes(); buildRings(); ui.toast('Авто-деградация сброшена','ok'); },
+            randomize:function(){
+                var s=this;
+                P.batch(function(){
+                    s.scale=+(0.55+Math.random()*1.3).toFixed(2); s.count=3+Math.floor(Math.random()*12);
+                    s.density=16+Math.floor(Math.random()*110); s.speed=+(Math.random()*1.8).toFixed(2);
+                    s.turbulence=+Math.random().toFixed(2); s.glow=+(0.25+Math.random()*0.75).toFixed(2);
+                    s.spin=+(-1+Math.random()*2).toFixed(2); s.hue=Math.floor(Math.random()*360);
+                    var keys=Object.keys(PALETTES); s.palette=keys[Math.floor(Math.random()*keys.length)];
+                    s.wireframe=Math.random()>0.65;
+                });
+                ui.toast('Параметры реактора пересобраны одним пакетом','ok');
+            },
+            reset:function(){
+                var s=this;
+                P.batch(function(){
+                    s.scale=1; s.count=7; s.density=56; s.speed=0.6; s.turbulence=0.35; s.glow=0.7; s.spin=0.25;
+                    s.hue=186; s.palette='signal'; s.coreColor='#22e6ff'; s.wireframe=false; s.grid=true; s.quality='high';
+                    s.maxParticles=800; s.renderScale=1; s.trails=true; s.paused=false;
+                });
+                this.resetPerf();
+                ui.toast('Реактор возвращён к исходным значениям','info');
+            },
+            exportPng:function(){
+                if(!CORE.canvas){ ui.toast('Канвас ещё не готов','warn'); return; }
+                try{ var a=document.createElement('a'); a.href=CORE.canvas.toDataURL('image/png'); a.download='pulse-reactor-'+Date.now()+'.png'; a.click();
+                    ui.toast('PNG сохранён в текущем состоянии','ok'); }
+                catch(e){ ui.toast('Браузер заблокировал экспорт канваса','err'); }
+            },
+            exportJson:function(){
+                var snap=P.toRaw(this), out={};
+                Object.keys(RANGES).forEach(function(k){ out[k]=snap[k]; });
+                out.palette=snap.palette; out.coreColor=snap.coreColor; out.wireframe=snap.wireframe;
+                out.grid=snap.grid; out.quality=snap.quality; out.trails=snap.trails; out.calm=snap.calm;
+                download('pulse-reactor.json',JSON.stringify(out,null,2),'application/json');
+                ui.toast('Состояние стора выгружено как JSON','ok');
+            }
+        });
+
+        var PRIO_RU={critical:'критично',high:'высокий',mid:'средний',low:'низкий'};
+        var PRIO_RANK={critical:0,high:1,mid:2,low:3};
+        function seedTasks(){
+            var raw=[
+                ['Кэшировать $computed по версиям зависимостей','ядро','high',false,'Инвалидация должна распространяться на цепочки computed синхронно.'],
+                ['Ключевая реконсиляция при sort/reverse','шаблоны','high',true,'Узлы перемещаются, а не пересоздаются; фокус сохраняется.'],
+                ['Проброс options во вложенные Proxy','ядро','critical',true,'readonly / onSet / keepProxies терялись на глубине.'],
+                ['Модификаторы data-model: .lazy .number .trim','шаблоны','mid',true,'Плюс защита composition-ввода (IME).'],
+                ['Именованные и scoped-слоты','компоненты','mid',false,'data-slot и data-let с ленивыми геттерами.'],
+                ['Инспектор зависимостей в devtools','DX','low',false,'Показывать граф подписок и стоимость flush.'],
+                ['Батчинг вотчеров внутри batch()','планировщик','mid',false,'Сейчас $watch синхронны даже в пакете — нужно решить semantics.'],
+                ['ESM-сборка и типы TypeScript','DX','high',false,'Отдельные entry points и .d.ts для публичного API.']
+            ];
+            return raw.map(function(r,i){ return { id:'T-'+String(i+1).padStart(2,'0'), title:r[0], tag:r[1], priority:r[2], done:r[3], notes:r[4], created:Date.now()-(raw.length-i)*86400000 }; });
+        }
+        var undoTimer=null;
+
+        var tasks=P.state({
+            items:seedTasks(), q:'', filter:'all', tag:'all', sort:'manual', selected:[], openId:null,
+            draft:'', draftTag:'ядро', draftPrio:'mid', viewName:'',
+            views:[{name:'активное ядро',q:'',filter:'active',tag:'ядро',sort:'priority'},{name:'весь DX',q:'',filter:'all',tag:'DX',sort:'priority'},{name:'готовое',q:'',filter:'done',tag:'all',sort:'new'}],
+            undo:null, dragId:null, overId:null, seq:8,
+            $computed:{
+                visible:function(){
+                    var q=this.q.trim().toLowerCase();
+                    var out=this.items.filter(function(t){
+                        if(this.filter==='active'&&t.done) return false;
+                        if(this.filter==='done'&&!t.done) return false;
+                        if(this.tag!=='all'&&t.tag!==this.tag) return false;
+                        if(q&&(t.title+' '+t.notes).toLowerCase().indexOf(q)<0) return false;
+                        return true;
+                    },this);
+                    if(this.sort==='priority') out=out.slice().sort(function(a,b){ return PRIO_RANK[a.priority]-PRIO_RANK[b.priority]; });
+                    else if(this.sort==='title') out=out.slice().sort(function(a,b){ return a.title.localeCompare(b.title,'ru'); });
+                    else if(this.sort==='new') out=out.slice().sort(function(a,b){ return b.created-a.created; });
+                    return out;
+                },
+                total:function(){ return this.items.length; },
+                doneCount:function(){ return this.items.filter(function(t){ return t.done; }).length; },
+                activeCount:function(){ return this.total-this.doneCount; },
+                selCount:function(){ return this.selected.length; },
+                hasSelection:function(){ return this.selected.length>0; },
+                empty:function(){ return this.visible.length===0; },
+                visibleLabel:function(){ return this.visible.length+' из '+this.total; },
+                progressPct:function(){ return this.total ? (this.doneCount/this.total*100).toFixed(1) : '0'; },
+                progressLabel:function(){ return this.total ? Math.round(this.doneCount/this.total*100)+'%' : '0%'; },
+                allVisibleSelected:function(){ var v=this.visible,s=this.selected; return v.length>0&&v.every(function(t){ return s.indexOf(t.id)>=0; }); },
+                allLabel:function(){ return this.allVisibleSelected?'Снять выбор со всех':'Выбрать все видимые'; },
+                canUndo:function(){ return !!this.undo; },
+                undoLabel:function(){ return this.undo?this.undo.label:''; },
+                openTask:function(){ var id=this.openId; return id?(this.items.find(function(t){ return t.id===id; })||null):null; },
+                openCreated:function(){ var t=this.openTask; return t?new Date(t.created).toLocaleDateString('ru-RU'):'—'; },
+                openDoneLabel:function(){ var t=this.openTask; return t&&t.done?'Вернуть в работу':'Отметить готовой'; },
+                draftEmpty:function(){ return this.draft.trim().length===0; },
+                viewNameEmpty:function(){ return this.viewName.trim().length===0; }
+            },
+            rowClass:function(t){
+                var c='row';
+                if(t.done) c+=' done';
+                if(this.selected.indexOf(t.id)>=0) c+=' sel';
+                if(this.overId===t.id&&this.dragId!==t.id) c+=' over';
+                if(this.dragId===t.id) c+=' dragging';
+                return c;
+            },
+            prioLabel:function(t){ return PRIO_RU[t.priority]||t.priority; },
+            doneLabel:function(t){ return t.done?'↺':'✓'; },
+            snapshot:function(label){
+                this.undo={label:label,items:P.toRaw(this.items).map(function(t){ return Object.assign({},t); })};
+                var self=this; clearTimeout(undoTimer);
+                undoTimer=setTimeout(function(){ self.dismissUndo(); },9000);
+            },
+            undoLast:function(){ if(!this.undo) return; this.items=this.undo.items.map(function(t){ return Object.assign({},t); }); this.undo=null; ui.toast('Действие отменено — список восстановлен','ok'); },
+            dismissUndo:function(){ this.undo=null; },
+            add:function(){
+                var title=this.draft.trim();
+                if(!title){ ui.toast('Введите название задачи','warn'); return; }
+                this.seq++;
+                this.items.push({ id:'T-'+String(this.seq).padStart(2,'0'), title:title, tag:this.draftTag, priority:this.draftPrio, done:false, notes:'', created:Date.now() });
+                this.draft=''; ui.toast('Задача добавлена','ok');
+            },
+            remove:function(t){
+                this.snapshot('Удалена «'+t.title+'»');
+                var id=t.id;
+                this.items=P.toRaw(this.items).filter(function(x){ return x.id!==id; });
+                this.selected=this.selected.filter(function(x){ return x!==id; });
+                if(this.openId===id) this.openId=null;
+                ui.toast('Задача удалена — можно отменить','warn');
+            },
+            removeSelected:function(){
+                if(!this.selected.length) return;
+                var n=this.selected.length; this.snapshot('Удалено задач: '+n);
+                var sel=this.selected.slice();
+                this.items=P.toRaw(this.items).filter(function(x){ return sel.indexOf(x.id)<0; });
+                if(sel.indexOf(this.openId)>=0) this.openId=null;
+                this.selected=[]; ui.toast('Удалено '+n+' — нажмите «Отменить»','warn');
+            },
+            doneSelected:function(){ var sel=this.selected.slice(); this.items.forEach(function(t){ if(sel.indexOf(t.id)>=0) t.done=true; }); ui.toast('Отмечено готовыми: '+sel.length,'ok'); },
+            toggleDone:function(t){ t.done=!t.done; },
+            toggleOpenDone:function(){ var t=this.openTask; if(t) t.done=!t.done; },
+            removeOpen:function(){ var t=this.openTask; if(t) this.remove(t); },
+            open:function(t){ this.openId=t.id; },
+            close:function(){ this.openId=null; },
+            clearSel:function(){ this.selected=[]; },
+            toggleAll:function(){
+                if(this.allVisibleSelected){ var ids=this.visible.map(function(t){ return t.id; }); this.selected=this.selected.filter(function(x){ return ids.indexOf(x)<0; }); }
+                else { var next=this.selected.slice(); this.visible.forEach(function(t){ if(next.indexOf(t.id)<0) next.push(t.id); }); this.selected=next; }
+            },
+            resetFilters:function(){ var s=this; P.batch(function(){ s.q=''; s.filter='all'; s.tag='all'; s.sort='manual'; }); ui.toast('Фильтры сброшены','info'); },
+            applyView:function(v){ var s=this; P.batch(function(){ s.q=v.q; s.filter=v.filter; s.tag=v.tag; s.sort=v.sort; }); ui.toast('Применён вид «'+v.name+'»','ok'); },
+            saveView:function(){ var n=this.viewName.trim(); if(!n) return; this.views.push({name:n,q:this.q,filter:this.filter,tag:this.tag,sort:this.sort}); this.viewName=''; ui.toast('Вид «'+n+'» сохранён','ok'); },
+            dragStart:function(t,ev){ this.dragId=t.id; if(ev.dataTransfer){ ev.dataTransfer.effectAllowed='move'; try{ ev.dataTransfer.setData('text/plain',t.id); }catch(e){} } },
+            dragOver:function(t){ if(this.dragId&&this.dragId!==t.id) this.overId=t.id; },
+            dragLeave:function(t){ if(this.overId===t.id) this.overId=null; },
+            drop:function(t){
+                var from=this.dragId,to=t.id; this.dragId=null; this.overId=null;
+                if(!from||from===to) return;
+                var arr=P.toRaw(this.items).slice();
+                var i=arr.findIndex(function(x){ return x.id===from; }), j=arr.findIndex(function(x){ return x.id===to; });
+                if(i<0||j<0) return;
+                arr.splice(j,0,arr.splice(i,1)[0]);
+                this.sort='manual'; this.items=arr;
+                ui.toast('Порядок изменён — сортировка «вручную»','info');
+            },
+            dragEnd:function(){ this.dragId=null; this.overId=null; }
+        });
+
+        var forms=P.state({
+            name:'Аня', trimmed:'', age:27, lazy:'измените и уберите фокус', bio:'Пишу интерфейсы на реактивных прокси.',
+            level:62, agree:true, tags:['js','css'], plan:'pro', city:'msk', cities:['msk','kzn'],
+            $computed:{
+                json:function(){ var o=P.toRaw(this),out={};
+                    ['name','trimmed','age','lazy','bio','level','agree','tags','plan','city','cities'].forEach(function(k){ out[k]=o[k]; });
+                    return JSON.stringify(out,null,2); },
+                ageType:function(){ return typeof this.age; },
+                tagCount:function(){ return this.tags.length; },
+                cityCount:function(){ return this.cities.length; },
+                fill_level:function(){ return clamp(Number(this.level),0,100).toFixed(1); }
+            },
+            fill:function(){ var s=this; P.batch(function(){
+                s.name='Борис'; s.trimmed='  края обрезаны  '; s.age=34; s.lazy='заполнено пакетом';
+                s.bio='Один batch — один flush планировщика.'; s.level=88; s.agree=false;
+                s.tags=['js','wasm','svg']; s.plan='team'; s.city='nsk'; s.cities=['spb','nsk'];
+            }); ui.toast('Все поля заполнены одним пакетом','ok'); },
+            reset:function(){ var s=this; P.batch(function(){
+                s.name=''; s.trimmed=''; s.age=0; s.lazy=''; s.bio=''; s.level=0; s.agree=false; s.tags=[]; s.plan='free'; s.city='msk'; s.cities=[];
+            }); ui.toast('Модель формы очищена','info'); }
+        });
+
+        function makeRows(n){ var out=[]; for(var i=0;i<n;i++) out.push({ id:'R'+String(i).padStart(4,'0'), label:'запись '+i+' · сигнал '+(i*7%97) }); return out; }
+
+        var bench=P.state({
+            n:180, keyed:true, rows:makeRows(180), seq:180, lastOp:'инициализация', lastMs:0,
+            report:'Наберите текст в полях строк и нажмите «Проверить узлы».', reportTone:'info',
+            $computed:{
+                count:function(){ return this.rows.length; },
+                msLabel:function(){ return this.lastMs.toFixed(1)+' мс'; },
+                keyedOn:function(){ return this.keyed?'on':''; },
+                unkeyedOn:function(){ return this.keyed?'':'on'; },
+                fill_n:function(){ return clamp(((Number(this.n)-50)/550)*100,0,100).toFixed(1); }
+            },
+            setKeyed:function(v){
+                this.keyed=!!v;
+                this.report=v?'Keyed: узлы привязаны к row.id и переезжают вместе с записью.'
+                    :'Позиционный режим: DOM переиспользуется по индексу — введённый текст останется на месте.';
+                this.reportTone='info';
+            },
+            rebuild:function(){
+                var n=clamp(Math.round(this.n),10,900); this.seq=n; this.rows=makeRows(n);
+                this.lastOp='пересборка '+n; this.report='Список пересобран: '+n+' строк.'; this.reportTone='info';
+            },
+            timed:function(name,fn){
+                var t0=performance.now(); fn.call(this); var self=this;
+                return P.nextTick().then(function(){ self.lastMs=performance.now()-t0; self.lastOp=name; });
+            },
+            reverse:function(){ this.timed('реверс',function(){ this.rows.reverse(); }); },
+            shuffle:function(){ this.timed('перемешивание',function(){ var a=this.rows; for(var i=a.length-1;i>0;i--){ var j=Math.floor(Math.random()*(i+1)); var t=a[i]; a[i]=a[j]; a[j]=t; } }); },
+            insert:function(){ var s=this; this.timed('вставка в середину',function(){ s.seq++; s.rows.splice(Math.floor(s.rows.length/2),0,{ id:'R'+String(s.seq).padStart(4,'0'), label:'новая запись '+s.seq }); }); },
+            removeRandom:function(){ var s=this; if(!this.rows.length) return; this.timed('удаление случайной',function(){ s.rows.splice(Math.floor(Math.random()*s.rows.length),1); }); },
+            touchOne:function(){ var s=this; if(!this.rows.length) return; this.timed('точечная мутация',function(){ var i=Math.floor(Math.random()*s.rows.length); s.rows[i].label='обновлено в '+new Date().toLocaleTimeString('ru-RU'); }); },
+            verify:function(){
+                var list=P.refs.benchList;
+                if(!list){ ui.toast('Список ещё не смонтирован','warn'); return; }
+                var before=Array.prototype.slice.call(list.children), map=new Map();
+                before.forEach(function(li){ map.set(li.getAttribute('data-id'),li); });
+                var self=this,t0=performance.now();
+                this.shuffle();
+                P.nextTick().then(function(){
+                    var ms=performance.now()-t0, after=Array.prototype.slice.call(list.children), same=0;
+                    after.forEach(function(li){ if(map.get(li.getAttribute('data-id'))===li) same++; });
+                    self.lastMs=ms; self.lastOp='проверка узлов';
+                    self.report='совпавших DOM-узлов: '+same+' / '+after.length+' · '+ms.toFixed(1)+' мс · режим: '+(self.keyed?'keyed':'позиционный');
+                    self.reportTone=same===after.length?'ok':'warn';
+                    ui.toast(same===after.length?'Все '+same+' узлов переиспользованы':'Переиспользовано '+same+' из '+after.length, same===after.length?'ok':'warn');
+                });
+            }
+        });
+
+        var demo=P.state({
+            gaugeValue:64, gaugeMax:120, gaugeTone:'cyan', gaugeDone:96, fieldValue:'реактивность',
+            showCounters:true, theme:'cyan',
+            chips:[{id:'c1',label:'первая строка слота'},{id:'c2',label:'вторая строка слота'},{id:'c3',label:'третья строка слота'}],
+            chipSeq:3, events:[], life:[], logSeq:0,
+            $computed:{
+                fieldLabel:function(){ return this.fieldValue===''?'(пусто)':this.fieldValue; },
+                chipClass:function(){ return 'chip '+({cyan:'c',lime:'l',magenta:'m',amber:'a'}[this.theme]||'c'); },
+                fill_gaugeValue:function(){ return clamp((Number(this.gaugeValue)/120)*100,0,100).toFixed(1); },
+                fill_gaugeMax:function(){ return clamp(((Number(this.gaugeMax)-20)/180)*100,0,100).toFixed(1); }
+            },
+            setField:function(v){ this.fieldValue=v; },
+            onCard:function(ev){ this.pushEvent('action от «'+(ev.detail&&ev.detail.title)+'»'); ui.toast('Компонент отправил событие наверх','ok'); },
+            pushEvent:function(m){ this.logSeq++; this.events.unshift({id:'e'+this.logSeq,t:stamp(),msg:m}); if(this.events.length>10) this.events.pop(); },
+            pushLife:function(m){ this.logSeq++; this.life.unshift({id:'l'+this.logSeq,t:stamp(),msg:m}); if(this.life.length>10) this.life.pop(); },
+            clearLogs:function(){ this.events=[]; this.life=[]; },
+            addChip:function(){ this.chipSeq++; this.chips.push({id:'c'+this.chipSeq,label:'строка '+this.chipSeq+' · добавлена'}); },
+            removeChip:function(r){ var id=r.id; this.chips=P.toRaw(this.chips).filter(function(c){ return c.id!==id; }); },
+            shuffleChips:function(){ var a=this.chips; for(var i=a.length-1;i>0;i--){ var j=Math.floor(Math.random()*(i+1)); var t=a[i]; a[i]=a[j]; a[j]=t; } }
+        });
+
+        var metrics=P.state({
+            mutations:0, effectRuns:0, effectCount:0, watcherCount:0, lastPath:'—', lastBatchMs:0,
+            channels:{lab:0,tasks:0,forms:0,bench:0}, log:[], errors:[], logSeq:0,
+            $computed:{
+                hasErrors:function(){ return this.errors.length>0; },
+                bar_lab:function(){ return this.pct('lab'); },
+                bar_tasks:function(){ return this.pct('tasks'); },
+                bar_forms:function(){ return this.pct('forms'); },
+                bar_bench:function(){ return this.pct('bench'); }
+            },
+            pct:function(ch){ var c=this.channels,m=Math.max(1,c.lab,c.tasks,c.forms,c.bench); return (c[ch]/m*100).toFixed(1); },
+            clearLog:function(){ this.log=[]; this.errors=[]; HIT.queue=[]; HIT.structural=false; HIT.headDirty=false; },
+            batchDemo:function(){
+                var t0=performance.now();
+                P.batch(function(){
+                    lab.hue=(lab.hue+47)%360; lab.count=3+(lab.count%11)+1;
+                    lab.turbulence=+Math.random().toFixed(2); forms.level=(forms.level+17)%101;
+                });
+                P.nextTick().then(function(){ metrics.lastBatchMs=+(performance.now()-t0).toFixed(1);
+                    ui.toast('4 мутации в разных сторах → один flush за '+metrics.lastBatchMs+' мс','ok'); });
+            },
+            tickDemo:function(){
+                var t0=performance.now(); lab.spin=+(-1+Math.random()*2).toFixed(2);
+                P.nextTick(function(){ var ms=performance.now()-t0; metrics.lastBatchMs=+ms.toFixed(2);
+                    ui.toast('nextTick сработал через '+ms.toFixed(2)+' мс — DOM уже обновлён','info'); });
+            },
+            stress:function(){
+                var t0=performance.now(),n=120;
+                P.batch(function(){
+                    for(var i=0;i<n;i++){
+                        lab.hue=(lab.hue+3)%360;
+                        if(i%4===0) forms.level=(forms.level+1)%101;
+                        if(i%20===0) bench.rows[i%bench.rows.length].label='нагрузка '+i;
+                    }
+                });
+                P.nextTick().then(function(){ var ms=performance.now()-t0; metrics.lastBatchMs=+ms.toFixed(1);
+                    ui.toast(n+' мутаций обработаны за '+ms.toFixed(1)+' мс','ok'); });
+            },
+            failDemo:function(){
+                P.effect(function(){ throw new Error('демонстрационная ошибка внутри эффекта'); });
+                ui.toast('Ошибка перехвачена errorHandler — приложение продолжает работать','err');
+            }
+        });
+
+        var ui=P.state({
+            version:P.version||'3.x', inspector:window.innerWidth>=1400, sound:false,
+            menu:window.innerWidth>900, section:'signal',
+            fps:60, frameMs:'16.7', drawn:0, dprLabel:'1.0×', govLabel:'номинал',
+            toasts:[], toastSeq:0,
+            $computed:{
+                inspOn:function(){ return this.inspector?'on':''; },
+                soundOn:function(){ return this.sound?'on':''; },
+                soundTitle:function(){ return this.sound?'Звук включён — выключить':'Звук выключен — включить'; },
+                msLabel:function(){ return this.frameMs+' мс'; },
+                fpsTone:function(){ var f=Number(this.fps); return f>=52?'':f>=34?'warn':'bad'; },
+                fpsPct:function(){ return clamp(Number(this.fps)/60*100,0,100).toFixed(1); },
+                scaleLabel:function(){ return 'плотность '+this.dprLabel; }
+            },
+            navClass:function(id){ return this.section===id?'on':''; },
+            go:function(id){ this.section=id; if(window.innerWidth<=900) this.menu=false; },
+            toggleMenu:function(){ this.menu=!this.menu; },
+            toggleInspector:function(){ this.inspector=!this.inspector; },
+            toggleSound:function(){
+                this.sound=!this.sound; AUDIO.on=this.sound;
+                if(this.sound){
+                    try{
+                        var Ctx=window.AudioContext||window.webkitAudioContext;
+                        if(!Ctx) throw new Error('no audio');
+                        if(!AUDIO.ctx) AUDIO.ctx=new Ctx();
+                        if(AUDIO.ctx.state==='suspended') AUDIO.ctx.resume();
+                        blip('lab'); this.toast('Звук включён — короткие сигналы на мутациях','ok');
+                    }catch(e){ this.sound=false; AUDIO.on=false; this.toast('Web Audio недоступен в этом браузере','warn'); }
+                } else this.toast('Звук выключен','info');
+            },
+            toast:function(msg,tone){
+                this.toastSeq++; var id='t'+this.toastSeq;
+                this.toasts.push({id:id,msg:msg,tone:tone||'info'});
+                if(this.toasts.length>4) this.toasts.shift();
+                var self=this;
+                setTimeout(function(){ self.toasts=P.toRaw(self.toasts).filter(function(t){ return t.id!==id; }); },4200);
+            }
+        });
+
+        P.config.errorHandler=function(err,info){
+            metrics.logSeq++;
+            metrics.errors.unshift({ id:'x'+metrics.logSeq, t:stamp(), msg:(info?info+': ':'')+((err&&err.message)||err) });
+            if(metrics.errors.length>6) metrics.errors.pop();
+            console.error('[Pulse]',info||'',err);
+        };
+        function instrument(ch,store,keys){
+            keys.forEach(function(k){
+                P.watch(store,k,function(){ hit(ch,ch+'.'+k,this[k]); });
+                metrics.watcherCount++;
+            });
+        }
+        instrument('lab',lab,['scale','count','density','speed','turbulence','glow','spin','hue','palette','coreColor','wireframe','grid','quality','maxParticles','renderScale','trails','calm','paused']);
+        instrument('tasks',tasks,['items','q','filter','tag','sort','selected','openId','draft']);
+        instrument('forms',forms,['name','trimmed','age','lazy','bio','level','agree','tags','plan','city','cities']);
+        instrument('bench',bench,['rows','keyed','n']);
+
+        /* ---------- компоненты ---------- */
+        P.component({
+            $name:'pulse-gauge',
+            $props:{ value:{type:Number,default:0}, max:{type:Number,default:100,validator:function(v){ return Number(v)>0; }},
+                label:{type:String,default:''}, tone:{type:String,default:'cyan',validator:function(v){ return ['cyan','lime','magenta','amber'].indexOf(v)>=0; }} },
+            $computed:{
+                pct:function(){ var m=Number(this.$props.max)||1; return clamp(Math.round(Number(this.$props.value)/m*100),0,100); },
+                cls:function(){ return 'gauge tone-'+this.$props.tone; }
+            },
+            $html:'<div data-class="cls"><div class="gauge-top"><span>\${$props.label}</span><b>\${pct}%</b></div>'+
+                '<div class="gauge-track"><i style="width:\${pct}%"></i></div></div>'
+        });
+        P.component({
+            $name:'pulse-card',
+            $props:{ title:'карточка', tone:'cyan' },
+            $computed:{ cls:function(){ return 'card tone-'+this.$props.tone; } },
+            fire:function(){ this.$emit('action',{title:this.$props.title,at:Date.now()}); },
+            $html:'<article data-class="cls"><header><slot name="head">\${$props.title}</slot></header>'+
+                '<div class="card-body"><slot>Слоты не переданы — это fallback-контент самого компонента.</slot></div>'+
+                '<footer><button class="btn tiny hot" data-click="fire">Отправить событие</button><slot name="foot"></slot></footer></article>'
+        });
+        P.component({
+            $name:'pulse-field',
+            $props:{ label:'', placeholder:'' }, $value:'',
+            setValue:function(v){ this.$value=v; },
+            $computed:{ len:function(){ return String(this.$value==null?'':this.$value).length; } },
+            $mounted:function(){ demo.pushLife('pulse-field → $mounted, $refs.input доступен'); },
+            $html:'<label class="field"><span class="lbl">\${$props.label}</span>'+
+                '<input class="inp" data-ref="input" data-value="$value" data-attr-placeholder="$props.placeholder" data-on-input="setValue:$event.target.value">'+
+                '<em class="hint">символов: \${len} · значение живёт в родителе</em></label>'
+        });
+        P.component({
+            $name:'pulse-counter',
+            $props:{ label:'A' }, n:0,
+            inc:function(){ this.n++; }, dec:function(){ this.n--; },
+            $init:function(){ demo.pushLife('counter '+this.$props.label+' → $init'); },
+            $mounted:function(){ demo.pushLife('counter '+this.$props.label+' → $mounted'); },
+            $beforeUnmount:function(){ demo.pushLife('counter '+this.$props.label+' → $beforeUnmount'); },
+            $unmounted:function(){ demo.pushLife('counter '+this.$props.label+' → $unmounted'); },
+            $html:'<div class="counter"><b>\${$props.label}</b><button class="btn tiny" data-click="dec">−</button>'+
+                '<span class="num">\${n}</span><button class="btn tiny" data-click="inc">+</button></div>'
+        });
+        P.component({ $name:'pulse-theme', $provide:{theme:demo}, $html:'<div style="display:flex;gap:8px;flex-wrap:wrap"><slot></slot></div>' });
+        P.component({ $name:'pulse-chip', $inject:['theme'], $html:'<span data-class="theme.chipClass">тема: \${theme.theme}</span>' });
+        P.component({ $name:'pulse-list', $props:{rows:[]},
+            $html:'<ul class="mini-list"><li data-for="$props.rows" data-item="r" data-key="r.id"><slot name="row" data-let="row:r, i:$index"></slot></li></ul>' });
+
+        P.registerGlobals({ lab:lab, tasks:tasks, forms:forms, bench:bench, demo:demo, metrics:metrics, ui:ui });
+
+        /* ============================================================
+           РЕНДЕР
+           ============================================================ */
+        var SCOPE={canvas:null,ctx:null,cw:0,ch:0,dpr:1,visible:true,maxPx:850000};
+        var CORE={canvas:null,ctx:null,cw:0,ch:0,dpr:1,visible:true,maxPx:1350000,rings:[],t:0};
+        var PARAMS={scale:1,count:7,density:56,speed:.6,turbulence:.35,glow:.7,spin:.25,hue:186,
+            wireframe:false,grid:true,quality:'high',coreColor:'#22e6ff',hues:PALETTES.signal,
+            maxParticles:800,renderScale:1,trails:true,paused:false};
+        var AUTO={scale:1,detail:1,trails:true,ema:16};
+        var RENDER={drawn:0};
+        var SPRITES=[], CORE_SPRITE={key:'',canvas:null};
+
+        function buildSprites(){
+            SPRITES=[];
+            for(var i=0;i<24;i++){
+                var hue=i*15,c=document.createElement('canvas'); c.width=c.height=28;
+                var g=c.getContext('2d'),rg=g.createRadialGradient(14,14,0,14,14,14);
+                rg.addColorStop(0,'hsla('+hue+',95%,74%,1)');
+                rg.addColorStop(.3,'hsla('+hue+',95%,60%,.5)');
+                rg.addColorStop(1,'hsla('+hue+',95%,55%,0)');
+                g.fillStyle=rg; g.fillRect(0,0,28,28);
+                SPRITES.push(c);
+            }
+        }
+        function spriteFor(hue){ var h=((hue%360)+360)%360; return SPRITES[Math.round(h/15)%24]; }
+        function buildCoreSprite(color){
+            if(CORE_SPRITE.key===color) return;
+            CORE_SPRITE.key=color;
+            var c=document.createElement('canvas'); c.width=c.height=160;
+            var g=c.getContext('2d'),rg=g.createRadialGradient(80,80,0,80,80,80);
+            rg.addColorStop(0,color); rg.addColorStop(.16,color);
+            rg.addColorStop(.42,'rgba(34,230,255,.2)'); rg.addColorStop(1,'rgba(5,8,15,0)');
+            g.fillStyle=rg; g.fillRect(0,0,160,160);
+            CORE_SPRITE.canvas=c;
+        }
+        function makeCanvas(host){ var c=document.createElement('canvas'); c.style.cssText='display:block;width:100%;height:100%'; host.appendChild(c); return c; }
+        function effDpr(o){
+            var q=PARAMS.quality, cap=q==='high'?1.5:q==='medium'?1.25:1;
+            var d=Math.min(window.devicePixelRatio||1,cap)*PARAMS.renderScale*AUTO.scale;
+            d=Math.max(.5,d);
+            var px=o.cw*o.ch*d*d;
+            if(px>o.maxPx) d=Math.max(.5,d*Math.sqrt(o.maxPx/px));
+            return d;
+        }
+        function applySize(o){
+            if(!o.canvas||!o.cw||!o.ch) return;
+            var d=effDpr(o);
+            if(Math.abs(d-o.dpr)<0.02) return;
+            o.dpr=d;
+            o.canvas.width=Math.max(1,Math.round(o.cw*d));
+            o.canvas.height=Math.max(1,Math.round(o.ch*d));
+            o.ctx.setTransform(d,0,0,d,0,0);
+        }
+        function applyAllSizes(){ applySize(SCOPE); applySize(CORE); }
+        function measure(o,host){
+            var r=host.getBoundingClientRect();
+            o.cw=Math.max(1,Math.round(r.width)); o.ch=Math.max(1,Math.round(r.height));
+            o.dpr=0; applySize(o);
+        }
+        function buildRings(){
+            var count=Math.round(PARAMS.count);
+            var q=PARAMS.quality, qmul=q==='low'?0.5:q==='medium'?0.75:1;
+            var budget=Math.round(PARAMS.maxParticles*qmul*AUTO.detail);
+            var per=clamp(Math.floor(budget/Math.max(1,count)),4,Math.round(PARAMS.density));
+            var rings=[];
+            for(var i=0;i<count;i++){
+                var pts=[];
+                for(var j=0;j<per;j++) pts.push({a:(j/per)*Math.PI*2,seed:Math.random()*100,r:0.86+Math.random()*0.28});
+                rings.push({idx:i,pts:pts,radius:0.16+(i/Math.max(1,count-1))*0.72,dir:i%2===0?1:-1,rate:0.25+(i%5)*0.13});
+            }
+            CORE.rings=rings;
+            RENDER.drawn=count*per;
+        }
+        function drawScope(){
+            var ctx=SCOPE.ctx; if(!ctx) return;
+            var w=SCOPE.cw,h=SCOPE.ch;
+            ctx.clearRect(0,0,w,h);
+            ctx.strokeStyle='rgba(39,57,92,.5)'; ctx.lineWidth=1;
+            ctx.beginPath();
+            for(var x=0;x<=w;x+=48){ ctx.moveTo(x+.5,0); ctx.lineTo(x+.5,h); }
+            ctx.stroke();
+            var laneH=h/4;
+            for(var li=0;li<4;li++){
+                var ch=CH[li],buf=SIGNAL.buf[ch];
+                buf.push(0); if(buf.length>SIGNAL.cap) buf.shift();
+                var mid=laneH*(li+.5),col=CH_COLOR[ch],n=buf.length,step=w/(n-1);
+                ctx.strokeStyle='rgba(29,43,72,.8)';
+                ctx.beginPath(); ctx.moveTo(0,mid+.5); ctx.lineTo(w,mid+.5); ctx.stroke();
+                ctx.beginPath();
+                for(var i=0;i<n;i++){
+                    var y=mid-buf[i]*(laneH*.4)-Math.sin((i+CORE.t*40)*.22+li)*1.3;
+                    if(i===0) ctx.moveTo(0,y); else ctx.lineTo(i*step,y);
+                }
+                ctx.strokeStyle=col; ctx.globalAlpha=.2; ctx.lineWidth=4.5; ctx.stroke();
+                ctx.globalAlpha=1; ctx.lineWidth=1.6; ctx.stroke();
+                ctx.fillStyle='rgba(147,167,201,.7)'; ctx.font='10px ui-monospace, monospace';
+                ctx.fillText(ch.toUpperCase(),10,mid-laneH*.32);
+                ctx.fillStyle=col; ctx.fillText(String(HIT.ch[ch]),w-46,mid-laneH*.32);
+            }
+        }
+        function drawCore(){
+            var ctx=CORE.ctx; if(!ctx) return;
+            var w=CORE.cw,h=CORE.ch,p=PARAMS;
+            var trails=p.trails&&AUTO.trails&&p.quality!=='low';
+            ctx.globalCompositeOperation='source-over'; ctx.globalAlpha=1;
+            if(trails){ ctx.fillStyle='rgba(5,8,15,'+(p.wireframe?0.34:0.24)+')'; ctx.fillRect(0,0,w,h); }
+            else ctx.clearRect(0,0,w,h);
+            var cx=w/2,cy=h/2,base=Math.min(w,h)*0.42*p.scale;
+            if(p.grid){
+                ctx.strokeStyle='rgba(39,57,92,.45)'; ctx.lineWidth=1; ctx.beginPath();
+                for(var r=1;r<=5;r++){ var rr=base*(r/5)*1.05; ctx.moveTo(cx+rr,cy); ctx.arc(cx,cy,rr,0,Math.PI*2); }
+                for(var a=0;a<12;a++){ var ang=(a/12)*Math.PI*2+CORE.t*p.spin*.1; ctx.moveTo(cx,cy); ctx.lineTo(cx+Math.cos(ang)*base*1.08,cy+Math.sin(ang)*base*1.08); }
+                ctx.stroke();
+            }
+            ctx.globalCompositeOperation='lighter';
+            for(var ri=0;ri<CORE.rings.length;ri++){
+                var ring=CORE.rings[ri];
+                var hue=p.hues[ring.idx%p.hues.length]+p.hue-186;
+                var rot=CORE.t*p.speed*ring.rate*ring.dir+p.spin*CORE.t*.4;
+                var rad=base*ring.radius,pts=ring.pts;
+                if(p.wireframe){
+                    ctx.globalAlpha=.3+p.glow*.4;
+                    ctx.strokeStyle='hsl('+(((hue%360)+360)%360)+',92%,64%)'; ctx.lineWidth=1.1;
+                    ctx.beginPath();
+                    for(var j=0;j<pts.length;j++){
+                        var q=pts[j],ang2=q.a+rot;
+                        var wob=1+Math.sin(CORE.t*1.6+q.seed+ring.idx)*p.turbulence*.22,rr2=rad*q.r*wob;
+                        var px=cx+Math.cos(ang2)*rr2,py=cy+Math.sin(ang2)*rr2*.94;
+                        if(j===0) ctx.moveTo(px,py); else ctx.lineTo(px,py);
+                    }
+                    ctx.closePath(); ctx.stroke();
+                } else {
+                    ctx.globalAlpha=.42+p.glow*.45;
+                    var sprite=spriteFor(hue);
+                    var size=3.4+(1-ring.radius)*5+p.glow*4, half=size/2;
+                    for(var k=0;k<pts.length;k++){
+                        var s=pts[k],ang3=s.a+rot;
+                        var wob2=1+Math.sin(CORE.t*1.9+s.seed*1.7+ring.idx*.7)*p.turbulence*.34,rr3=rad*s.r*wob2;
+                        ctx.drawImage(sprite,cx+Math.cos(ang3)*rr3-half,cy+Math.sin(ang3)*rr3*.94-half,size,size);
+                    }
+                }
+            }
+            var pulse=1+Math.sin(CORE.t*2.2)*.06,coreR=base*.17*pulse,d=coreR*6.4;
+            ctx.globalAlpha=.45+p.glow*.5;
+            if(CORE_SPRITE.canvas) ctx.drawImage(CORE_SPRITE.canvas,cx-d/2,cy-d/2,d,d);
+            ctx.globalCompositeOperation='source-over'; ctx.globalAlpha=1;
+            ctx.fillStyle='#05080f'; ctx.beginPath(); ctx.arc(cx,cy,coreR*.62,0,Math.PI*2); ctx.fill();
+            ctx.strokeStyle=p.coreColor; ctx.lineWidth=1.6; ctx.stroke();
+        }
+
+        /* ============================================================
+           BOOT
+           ============================================================ */
+        function boot(){
+            P.mount(document.getElementById('app'));
+            buildSprites(); buildCoreSprite(PARAMS.coreColor);
+
+            var scopeHost=P.refs.scopeStage, coreHost=P.refs.coreStage;
+            if(scopeHost){ SCOPE.canvas=makeCanvas(scopeHost); SCOPE.ctx=SCOPE.canvas.getContext('2d'); }
+            if(coreHost){ CORE.canvas=makeCanvas(coreHost); CORE.ctx=CORE.canvas.getContext('2d'); }
+            if(scopeHost) measure(SCOPE,scopeHost);
+            if(coreHost) measure(CORE,coreHost);
+
+            tracked('reactor.params',function(){
+                var raw=P.toRaw(lab);
+                PARAMS.scale=raw.scale; PARAMS.count=raw.count; PARAMS.density=raw.density; PARAMS.speed=raw.speed;
+                PARAMS.turbulence=raw.turbulence; PARAMS.glow=raw.glow; PARAMS.spin=raw.spin; PARAMS.hue=raw.hue;
+                PARAMS.wireframe=raw.wireframe; PARAMS.grid=raw.grid; PARAMS.quality=raw.quality; PARAMS.coreColor=raw.coreColor;
+                PARAMS.hues=PALETTES[raw.palette]||PALETTES.signal;
+                PARAMS.maxParticles=raw.maxParticles; PARAMS.renderScale=raw.renderScale;
+                PARAMS.trails=raw.trails; PARAMS.paused=raw.paused;
+                buildCoreSprite(PARAMS.coreColor);
+            });
+            tracked('reactor.structure',function(){
+                var c=lab.count,d=lab.density,q=lab.quality,mp=lab.maxParticles,rs=lab.renderScale,tr=lab.trails;
+                buildRings(); applyAllSizes();
+            });
+            tracked('chrome.body',function(){
+                document.body.classList.toggle('insp',ui.inspector);
+                document.body.classList.toggle('calm',lab.calm);
+            });
+            tracked('chrome.sound',function(){ AUDIO.on=ui.sound; });
+            metrics.effectCount=EFFECTS.length;
+            buildRings();
+
+            function resizeAll(){ if(scopeHost) measure(SCOPE,scopeHost); if(coreHost) measure(CORE,coreHost); }
+            if(window.ResizeObserver){
+                var ro=new ResizeObserver(resizeAll);
+                if(scopeHost) ro.observe(scopeHost);
+                if(coreHost) ro.observe(coreHost);
+            }
+            window.addEventListener('resize',resizeAll);
+
+            if(window.IntersectionObserver){
+                var vis=new IntersectionObserver(function(es){
+                    es.forEach(function(e){
+                        if(e.target===scopeHost) SCOPE.visible=e.isIntersecting;
+                        if(e.target===coreHost) CORE.visible=e.isIntersecting;
+                    });
+                },{rootMargin:'100px'});
+                if(scopeHost) vis.observe(scopeHost);
+                if(coreHost) vis.observe(coreHost);
+            }
+
+            var last=performance.now(),fpsAcc=0,frames=0,commitAcc=0,tableAcc=0,autoAcc=0,statAcc=0,running=true;
+            function loop(now){
+                if(!running) return;
+                var dt=Math.min(.05,(now-last)/1000); last=now;
+                AUTO.ema=AUTO.ema*.9+dt*1000*.1;
+                if(!PARAMS.paused) CORE.t+=dt*(.4+PARAMS.speed);
+
+                if(SCOPE.visible) drawScope();
+                if(CORE.visible) drawCore();
+
+                frames++; fpsAcc+=dt;
+                if(fpsAcc>=.5){ ui.fps=Math.round(frames/fpsAcc); frames=0; fpsAcc=0; }
+
+                statAcc+=dt;
+                if(statAcc>=.5){
+                    statAcc=0;
+                    ui.frameMs=AUTO.ema.toFixed(1);
+                    ui.drawn=RENDER.drawn;
+                    ui.dprLabel=(CORE.dpr||1).toFixed(2)+'×';
+                    ui.govLabel=(AUTO.scale<0.99||AUTO.detail<0.99||!AUTO.trails)?'авто-снижение':'номинал';
+                }
+
+                commitAcc+=dt;
+                if(commitAcc>=.16){
+                    commitAcc=0;
+                    var needCounters=metrics.mutations!==HIT.total||metrics.effectRuns!==EFFECT_RUNS;
+                    if(HIT.structural||HIT.headDirty||needCounters){
+                        var structural=HIT.structural, snapshot=structural?HIT.queue.slice():null;
+                        var headT=HIT.queue[0]?HIT.queue[0].t:'', headV=HIT.queue[0]?HIT.queue[0].value:'';
+                        HIT.structural=false; HIT.headDirty=false;
+                        P.batch(function(){
+                            metrics.mutations=HIT.total;
+                            metrics.effectRuns=EFFECT_RUNS;
+                            metrics.lastPath=HIT.last;
+                            metrics.channels={lab:HIT.ch.lab,tasks:HIT.ch.tasks,forms:HIT.ch.forms,bench:HIT.ch.bench};
+                            if(structural) metrics.log=snapshot;
+                            else if(metrics.log.length){ metrics.log[0].t=headT; metrics.log[0].value=headV; }
+                        });
+                    }
+                }
+
+                tableAcc+=dt;
+                if(tableAcc>=.5){ tableAcc=0; renderEffectTable(); }
+
+                autoAcc+=dt;
+                if(autoAcc>=1){
+                    autoAcc=0;
+                    var changed=false;
+                    if(AUTO.ema>22){
+                        if(AUTO.scale>0.6){ AUTO.scale=Math.max(.6,AUTO.scale-.12); changed=true; }
+                        else if(AUTO.trails){ AUTO.trails=false; changed=true; }
+                        else if(AUTO.detail>0.45){ AUTO.detail=Math.max(.45,AUTO.detail-.15); changed=true; }
+                    } else if(AUTO.ema<13){
+                        if(AUTO.detail<1){ AUTO.detail=Math.min(1,AUTO.detail+.1); changed=true; }
+                        else if(!AUTO.trails){ AUTO.trails=true; changed=true; }
+                        else if(AUTO.scale<1){ AUTO.scale=Math.min(1,AUTO.scale+.08); changed=true; }
+                    }
+                    if(changed){ applyAllSizes(); buildRings(); }
+                }
+                requestAnimationFrame(loop);
+            }
+            requestAnimationFrame(loop);
+
+            document.addEventListener('visibilitychange',function(){
+                if(document.hidden) running=false;
+                else if(!running){ running=true; last=performance.now(); requestAnimationFrame(loop); }
+            });
+
+            var sections=['signal','reactor','tasks','components','forms','lists'];
+            if(window.IntersectionObserver){
+                var spy=new IntersectionObserver(function(es){ es.forEach(function(e){ if(e.isIntersecting) ui.section=e.target.id; }); },{rootMargin:'-88px 0px -62% 0px'});
+                sections.forEach(function(id){ var el=document.getElementById(id); if(el) spy.observe(el); });
+                var rev=new IntersectionObserver(function(es){ es.forEach(function(e){ if(e.isIntersecting){ e.target.classList.add('in'); rev.unobserve(e.target); } }); },{rootMargin:'0px 0px -8% 0px',threshold:.05});
+                document.querySelectorAll('.reveal').forEach(function(el,i){ el.style.transitionDelay=(Math.min(i,6)*50)+'ms'; rev.observe(el); });
+            } else {
+                document.querySelectorAll('.reveal').forEach(function(el){ el.classList.add('in'); });
+            }
+
+            var blobs=document.getElementById('blobs'),ticking=false;
+            window.addEventListener('scroll',function(){
+                if(ticking||!blobs||lab.calm) return;
+                ticking=true;
+                requestAnimationFrame(function(){ blobs.style.transform='translate3d(0,'+(window.scrollY*-0.04)+'px,0)'; ticking=false; });
+            },{passive:true});
+
+            window.addEventListener('keydown',function(e){ if(e.key==='Escape'){ tasks.close(); if(window.innerWidth<=900) ui.menu=false; } });
+            setTimeout(function(){ ui.toast('Лаборатория готова — следите за бюджетом кадра справа','ok'); },700);
+        }
+
+        function renderEffectTable(){
+            var host=P.refs.effectTable; if(!host) return;
+            var rows=EFFECTS.map(function(e){ return '<tr><td class="name">'+esc(e.name)+'</td><td class="n">'+e.runs+'</td></tr>'; }).join('');
+            var html='<table class="eff-table"><thead><tr><th>эффект</th><th style="text-align:right">прогонов</th></tr></thead><tbody>'+rows+'</tbody></table>';
+            if(host._last!==html){ host.innerHTML=html; host._last=html; }
+        }
+
+        if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',boot);
+        else boot();
+
+    })();
+</script>
+</body>
+</html>

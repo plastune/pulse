@@ -1,0 +1,70 @@
+{
+  "name": "@pulse/core",
+  "version": "3.0.0",
+  "description": "Pulse — компактная реактивная UI-библиотека без зависимостей: Proxy-реактивность, CSP-safe DSL, in-place шаблоны и изолированные приложения.",
+  "keywords": [
+    "pulse",
+    "reactive",
+    "ui",
+    "dom",
+    "components",
+    "no-dependencies",
+    "csp"
+  ],
+  "license": "MIT",
+  "author": "Pulse contributors",
+  "main": "./pulse.js",
+  "module": "./dist/pulse.esm.mjs",
+  "types": "./pulse.d.ts",
+  "exports": {
+    ".": {
+      "types": "./pulse.d.ts",
+      "import": {
+        "types": "./pulse.esm.d.ts",
+        "default": "./dist/pulse.esm.mjs"
+      },
+      "require": "./pulse.js",
+      "default": "./pulse.js"
+    },
+    "./min": {
+      "types": "./pulse.d.ts",
+      "import": "./dist/pulse.esm.min.mjs",
+      "require": "./dist/pulse.min.js",
+      "default": "./dist/pulse.min.js"
+    },
+    "./pulse.js": "./pulse.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "pulse.js",
+    "pulse.d.ts",
+    "pulse.esm.d.ts",
+    "dist/",
+    "README.md",
+    "CHANGELOG.md",
+    "SECURITY.md",
+    "CONTRIBUTING.md",
+    "LICENSE"
+  ],
+  "sideEffects": [
+    "./pulse.js",
+    "./dist/pulse.min.js"
+  ],
+  "scripts": {
+    "test": "node --experimental-test-coverage --test pulse.test.js",
+    "build": "node scripts/build.js",
+    "size": "node scripts/size.js",
+    "types": "tsc --noEmit -p tsconfig.json",
+    "check": "node --check pulse.js && npm run types && npm test",
+    "prepublishOnly": "npm run build && npm test",
+    "size:strict": "PULSE_SIZE_BUDGET=15360 node scripts/size.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "terser": "^5.46.0",
+    "typescript": "^5.9.3"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
