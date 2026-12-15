@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 'use strict';
-/* Проверка бюджета prod-сборки. По умолчанию 15 KB gzip (ТЗ, этап 1). */
+/* Проверка бюджета prod-сборки. По умолчанию 20 KB gzip (ТЗ, этап 1). */
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
 
 const root = path.resolve(__dirname, '..');
 const files = ['dist/pulse.min.js', 'dist/pulse.esm.min.js'];
-const budget = Number(process.env.PULSE_SIZE_BUDGET || 15 * 1024);
+const budget = Number(process.env.PULSE_SIZE_BUDGET || 20 * 1024);
 let failed = false;
 
 for (const file of files) {

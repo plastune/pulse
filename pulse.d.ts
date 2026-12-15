@@ -1,4 +1,4 @@
-/* Pulse 3.0 — публичные типы. */
+/* Pulse 1.0 — публичные типы. */
 export as namespace Pulse;
 
 declare namespace Pulse {

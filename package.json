@@ -1,6 +1,6 @@
 {
   "name": "@pulse/core",
-  "version": "3.0.0",
+  "version": "1.0.0",
   "description": "Pulse — компактная реактивная UI-библиотека без зависимостей: Proxy-реактивность, CSP-safe DSL, in-place шаблоны и изолированные приложения.",
   "keywords": [
     "pulse",
@@ -65,6 +65,9 @@
     "typescript": "^5.9.3"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

@@ -2,7 +2,7 @@
 
 ## Требования
 
-- Node.js ≥ 18.
+- Node.js ≥ 22.
 - Никаких runtime-зависимостей: ядро — один UMD-файл `pulse.js`.
 - CSP-safe: не добавляйте `eval`, `new Function`, `Function(...)`.
 

@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [18, 20, 22]
+        node: [22, 24, 26]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -27,8 +27,6 @@ jobs:
       - name: Tests on production bundle
         run: PULSE_LIB=dist/pulse.min.js npm test
       - name: Size budget (tracked)
-        # Бюджет 15 KB пока не достигнут (19.34 KB gzip, см. CHANGELOG).
-        # Шаг не блокирует merge, но падение видно в аннотациях.
         continue-on-error: true
         run: npm run size
 

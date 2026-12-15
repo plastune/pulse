@@ -1,4 +1,4 @@
-# Pulse 3.0
+# Pulse 1.0
 
 Компактная реактивная UI-библиотека без зависимостей и без сборки: один файл, `Proxy`-реактивность, декларативные шаблоны прямо в HTML, изолированные приложения и компоненты с собственным состоянием.
 
@@ -67,7 +67,7 @@
 
     Pulse.register('store', store);
 
-    // 3.0: автоматическое монтирование выключено по умолчанию.
+    // автоматическое монтирование выключено по умолчанию.
     Pulse.mount(document.body);
   </script>
 </body>
@@ -128,7 +128,7 @@ const Pulse = require('./pulse.js');
 
 ### Глобальные алиасы
 
-В 3.0 `window.state` и `window.component` **не создаются** (`legacyGlobals: false`). Для старого кода:
+`window.state` и `window.component` **не создаются** (`legacyGlobals: false`). Для старого кода:
 
 ```js
 Pulse.config.legacyGlobals = true; // deprecated, будет удалено в 4.0
