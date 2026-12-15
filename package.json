@@ -1,5 +1,5 @@
 {
-  "name": "@pulse/core",
+  "name": "pulse-core",
   "version": "1.0.0",
   "description": "Pulse — компактная реактивная UI-библиотека без зависимостей: Proxy-реактивность, CSP-safe DSL, in-place шаблоны и изолированные приложения.",
   "keywords": [
