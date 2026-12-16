@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <title>Pulse • Задачи</title>
+    <style>
+        body { font: 16px/1.5 system-ui, sans-serif; max-width: 640px; margin: 40px auto; }
+        ul { list-style: none; padding: 0; }
+        li { display: flex; gap: 8px; align-items: center; padding: 4px 0; }
+        li.done span { text-decoration: line-through; opacity: .5; }
+        .row { display: flex; gap: 8px; }
+        .active { font-weight: 700; }
+        .muted { color: #777; }
+    </style>
+</head>
+<body>
+<h1>Задачи</h1>
+
+<form class="row" data-on-submit.prevent="store.add">
+    <input data-ref="draft" data-model.trim="store.draft" placeholder="Что нужно сделать?">
+    <button type="submit" data-attr-disabled="store.emptyDraft">Добавить</button>
+</form>
+
+<p class="row">
+    <button data-click="store.setFilter:'all'"    data-class="store.filterClass:'all'">Все</button>
+    <button data-click="store.setFilter:'active'" data-class="store.filterClass:'active'">Активные</button>
+    <button data-click="store.setFilter:'done'"   data-class="store.filterClass:'done'">Готовые</button>
+</p>
+
+<p data-if="store.loading">Загрузка…</p>
+<p data-if="store.empty" class="muted">Список пуст</p>
+<ul data-not-if="store.empty">
+    <li data-for="store.visible"
+        data-item="item"
+        data-key="item.id"
+        data-class="store.rowClass:item">
+        <input type="checkbox" data-model="item.done">
+        <span>${item.title}</span>
+        <button data-click="store.remove:item">✕</button>
+    </li>
+</ul>
+
+<p class="muted">Осталось ${store.left} из ${store.total}</p>
+<button data-click="store.clearDone" data-show="store.doneCount">Удалить выполненные</button>
+
+<script src="pulse.js"></script>
+<script>
+    const store = Pulse.state({
+        items: [],
+        draft: '',
+        filter: 'all',
+        loading: true,
+
+        $computed: {
+            total()      { return this.items.length; },
+            doneCount()  { return this.items.filter(i => i.done).length; },
+            left()       { return this.total - this.doneCount; },
+            emptyDraft() { return this.draft.length === 0; },
+            visible() {
+                if (this.filter === 'active') return this.items.filter(i => !i.done);
+                if (this.filter === 'done')   return this.items.filter(i => i.done);
+                return this.items;
+            },
+            empty() { return this.visible.length === 0; }
+        },
+
+        $watch: {
+            items() {
+                localStorage.setItem('pulse.todo', JSON.stringify(Pulse.toRaw(this.items)));
+            }
+        },
+
+        $init() {
+            try {
+                this.items = JSON.parse(localStorage.getItem('pulse.todo') || '[]');
+            } catch (e) {
+                this.items = [];
+            }
+            this.loading = false;
+        },
+
+        add() {
+            if (!this.draft) return;
+            this.items.push({ id: Date.now(), title: this.draft, done: false });
+            this.draft = '';
+            Pulse.refs.draft.focus();
+        },
+
+        remove(item) {
+            const i = this.items.findIndex(x => x.id === item.id);
+            if (i >= 0) this.items.splice(i, 1);
+        },
+
+        clearDone() {
+            this.items = Pulse.toRaw(this.items).filter(i => !i.done);
+        },
+
+        setFilter(f)   { this.filter = f; },
+        filterClass(f) { return this.filter === f ? 'active' : ''; },
+        rowClass(item) { return item.done ? 'done' : ''; }
+    });
+
+    Pulse.register('store', store);
+    Pulse.mount(window.body);
+</script>
+</body>
+</html>

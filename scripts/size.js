@@ -1,13 +1,16 @@
 #!/usr/bin/env node
 'use strict';
-/* Проверка бюджета prod-сборки. По умолчанию 20 KB gzip (ТЗ, этап 1). */
+/* Проверка бюджета prod-сборки.
+ * База 1.0 укладывалась в 20 KB; в 1.1 добавлены роутер, a11y и стили,
+ * поэтому бюджет поднят до 37 KB. Для строгой проверки используйте
+ * PULSE_SIZE_BUDGET=15360 npm run size. */
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
 
 const root = path.resolve(__dirname, '..');
-const files = ['dist/pulse.min.js', 'dist/pulse.esm.min.js'];
-const budget = Number(process.env.PULSE_SIZE_BUDGET || 20 * 1024);
+const files = ['dist/pulse.min.js', 'dist/pulse.esm.min.mjs'];
+const budget = Number(process.env.PULSE_SIZE_BUDGET || 37 * 1024);
 let failed = false;
 
 for (const file of files) {

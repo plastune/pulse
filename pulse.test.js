@@ -489,6 +489,7 @@ function makeDocument() {
     doc.documentElement.appendChild(doc.body);
     doc.querySelector = (s) => doc.documentElement.querySelector(s);
     doc.querySelectorAll = (s) => doc.documentElement.querySelectorAll(s);
+    doc.getElementById = (id) => doc.documentElement.querySelector('#' + String(id));
     return doc;
 }
 
@@ -501,6 +502,11 @@ function installGlobals() {
     global.Event = TEvent;
     global.requestAnimationFrame = (fn) => setTimeout(() => fn(performance.now()), 0);
     global.cancelAnimationFrame = (id) => clearTimeout(id);
+    for (const key of ['matchMedia', 'history', 'location', 'scrollTo', 'scrollX', 'scrollY',
+        'addEventListener', 'removeEventListener', 'popstate', 'hashchange', 'MutationObserver',
+        'Pulsar']) {
+        try { delete global[key]; } catch (_) {}
+    }
     try { delete global.Pulse; } catch (_) {}
     try { delete global.state; } catch (_) {}
     try { delete global.component; } catch (_) {}
@@ -512,6 +518,7 @@ function installGlobals() {
 const LIB_PATH = process.env.PULSE_LIB
     ? path.resolve(__dirname, process.env.PULSE_LIB)
     : path.resolve(__dirname, '.', 'pulse.js');
+const PULSAR_PATH = path.resolve(__dirname, '.', 'pulsar.js');
 try { require.resolve(LIB_PATH); } catch (_) {
     console.error('\n[test] Не найден pulse.js по пути:', LIB_PATH, '\n');
     throw _;
@@ -519,6 +526,7 @@ try { require.resolve(LIB_PATH); } catch (_) {
 
 function loadPulse() {
     installGlobals();
+    try { delete require.cache[require.resolve(PULSAR_PATH)]; } catch (_) {}
     const resolved = require.resolve(LIB_PATH);
     delete require.cache[resolved];
     const exported = require(resolved);
@@ -1564,3 +1572,917 @@ describe('1.0 — компоненты', () => {
         assert.equal(host.querySelector('.even').textContent, '2', 'нечётное обновление пропущено');
     });
 });
+
+/* =========================================================================
+   PULSE 1.1 — СТИЛИ
+   ========================================================================= */
+describe('1.1 — стили: scoped CSS и utility-библиотеки', () => {
+    it('css(), inject/remove и scoped-компилятор', () => {
+        const Pulse = loadPulse();
+        assert.equal(Pulse.styles.css({ color: 'red', fontSize: '12px' }),
+            'color: red;font-size: 12px;');
+        assert.match(Pulse.styles.css({
+            color: 'red',
+            '@media (min-width: 600px)': { color: 'blue' }
+        }), /@media \(min-width: 600px\) \{color: blue;\}/);
+
+        const record = Pulse.styles.inject('.a { color: red }', { id: 'style-test' });
+        assert.ok(record.element);
+        assert.ok(record.element.isConnected);
+        assert.ok(document.querySelector('style[data-pulse-style="style-test"]'));
+        Pulse.styles.inject('.a { color: blue }', { id: 'style-test' });
+        assert.match(record.element.textContent, /blue/);
+        assert.equal(Pulse.styles.remove('style-test'), true);
+        assert.equal(record.element.parentNode, null);
+
+        const scoped = Pulse.styles.scopeCss(
+            'h1, .card > p:hover { color: red }' +
+            '@media (min-width: 10px) { .x::before { content: "" } }' +
+            ':global(body .app) .y { color: blue }',
+            'data-s'
+        );
+        assert.match(scoped, /h1\[data-s\]/);
+        assert.match(scoped, /\.card > p:hover\[data-s\]/);
+        assert.match(scoped, /@media \(min-width: 10px\)\{[^}]*\.x\[data-s\]::before/);
+        assert.match(scoped, /body \.app \.y\[data-s\]/);
+        assert.doesNotMatch(scoped, /:global\(/);
+    });
+
+    it('$style компонента: scope-атрибут, :global и дедупликация', async () => {
+        const Pulse = loadPulse();
+        Pulse.component({
+            $name: 'sc-card',
+            $style: 'h1 { color: red } .title::before { content: "x" } :global(.outside) { color: blue }',
+            $html: '<section class="card"><h1 class="title">Hi</h1><slot></slot></section>'
+        });
+        const { host } = mount(Pulse, html(
+            '<div><sc-card><span class="slotted">S</span></sc-card>' +
+            '<sc-card><span class="slotted">S2</span></sc-card></div>'
+        ));
+        await Pulse.nextTick();
+
+        const cards = host.querySelectorAll('.card');
+        assert.equal(cards.length, 2);
+        const attrs = cards.map(card => card.attributes
+            .map(item => item.name)
+            .find(name => name.startsWith('data-pulse-scope-')));
+        assert.ok(attrs[0], 'корень получил scope-атрибут');
+        assert.equal(attrs[0], attrs[1], 'статический scope общий для экземпляров');
+        assert.ok(host.querySelector('.title').hasAttribute(attrs[0]));
+        assert.ok(!host.querySelector('.slotted').hasAttribute(attrs[0]),
+            'слот-контент не получает scope компонента');
+
+        const records = Pulse.styles.list().filter(record => record.key.startsWith('component:sc-card:'));
+        const scoped = records.find(record => record.key.includes(':scoped'));
+        const global = records.find(record => record.key.includes(':global'));
+        assert.equal(records.filter(record => record.key.includes(':scoped')).length, 1,
+            'CSS вставлен один раз для всех экземпляров');
+        assert.match(scoped.css, new RegExp('\\.title\\[' + attrs[0] + '\\]::before'));
+        assert.match(scoped.css, /h1\[data-pulse-scope-\d+\]\{/);
+        assert.match(scoped.css, /\.outside\{ color: blue \}/);
+        assert.doesNotMatch(scoped.css, /\.outside\[data-pulse-scope/);
+        assert.equal(global, undefined, ':global внутри scoped не создаёт отдельный лист');
+    });
+
+    it('реактивный $style и $styles.media', async () => {
+        const Pulse = loadPulse();
+        Pulse.component({
+            $name: 'sc-dyn',
+            $props: { color: 'red' },
+            $styles: { media: '(min-width: 600px)' },
+            $style() { return '.dyn { color: ' + this.$props.color + ' }'; },
+            $html: '<p class="dyn">D</p>'
+        });
+        const store = Pulse.state({ color: 'red' });
+        Pulse.register('store', store);
+        const { host } = mount(Pulse, html('<div><sc-dyn data-prop-color="store.color"></sc-dyn></div>'));
+        await Pulse.nextTick();
+
+        const find = () => Pulse.styles.list().find(record =>
+            record.key.startsWith('component:sc-dyn:') && record.key.includes(':scoped'));
+        assert.match(find().css, /@media \(min-width: 600px\) \{/);
+        assert.match(find().css, /color: red/);
+        store.color = 'blue';
+        await Pulse.nextTick();
+        assert.match(find().css, /color: blue/);
+        assert.ok(host.querySelector('.dyn'));
+    });
+
+    it('pulsar: library, utilityClass, scan и ручной apply', () => {
+        const Pulse = loadPulse();
+        assert.equal(typeof Pulse.styles.library.apply, 'function');
+        assert.equal(Pulse.styles.library, Pulse.pulsar);
+
+        const className = Pulse.styles.utilityClass('p-4 bg-$primary');
+        assert.match(className, /^pulse-u-/);
+        const record = Pulse.styles.list().find(item => item.key === 'utility:' + className);
+        assert.match(record.css, /padding: 4rem/);
+        assert.match(record.css, /background-color: var\(--primary\)/);
+        assert.match(Pulse.styles.apply('p-2'), /padding: 2rem/);
+
+        const host = document.createElement('div');
+        host.innerHTML = '<p class="p-3 flex">x</p>';
+        document.body.appendChild(host);
+        const watcher = Pulse.styles.enableUtilities({ root: host, observe: false });
+        const scanned = Pulse.styles.list().find(item => item.key === 'utility:p-3');
+        assert.ok(scanned, 'utility-класс из разметки просканирован');
+        assert.match(scanned.css, /padding: 3rem/);
+        assert.equal(host.querySelector('.p-3').classList.contains('flex'), true,
+            'классы разметки не переписываются');
+        watcher.stop();
+
+        const link = Pulse.styles.href('/tailwind.css', { id: 'tw' });
+        assert.equal(link.element.getAttribute('href'), '/tailwind.css');
+        assert.equal(link.element.getAttribute('rel'), 'stylesheet');
+        Pulse.styles.remove('tw');
+
+        Pulse.styles.setNonce('nonce-123');
+        const nonceRecord = Pulse.styles.inject('.nonce { color: red }', { id: 'nonce-style' });
+        assert.equal(nonceRecord.element.getAttribute('nonce'), 'nonce-123');
+        Pulse.styles.setNonce(null);
+        assert.equal(nonceRecord.element.hasAttribute('nonce'), false);
+    });
+});
+
+/* =========================================================================
+   PULSE 1.1 — PULSAR: ПОЛЬЗОВАТЕЛЬСКИЕ VARS И RULES
+   ========================================================================= */
+describe('1.1 — Pulsar: vars, rules и готовые пресеты', () => {
+    it('готовые vars/rules, кастомный инстанс и изоляция', () => {
+        const Pulse = loadPulse();
+        const Pulsar = Pulse.pulsar;
+        assert.ok(Pulsar);
+        assert.equal(global.Pulsar, Pulsar, 'UMD-глобал Pulsar указывает на подключённый инстанс');
+        assert.equal(typeof Pulsar.create, 'function');
+        assert.equal(typeof Pulsar.configure, 'function');
+        assert.equal(Pulsar.version, '1.1.0');
+        assert.match(Pulsar.apply('p-4 bg-$primary'), /padding: 4rem/);
+        assert.ok(Pulsar.defaults.rules['p-$']);
+        assert.ok(Pulsar.defaults.vars['$primary']);
+
+        const custom = Pulsar.create({
+            vars: {
+                '$brand': 'var(--brand)',
+                '$brand-content': 'var(--brand-content)'
+            },
+            rules: {
+                'bg-$': [['background-color', '$']],
+                'brand-$': { color: 'var(--brand-$)' },
+                'shadow-$': [['box-shadow', '0 0 $px var(--brand)']]
+            }
+        });
+        assert.notEqual(custom, Pulsar);
+        assert.match(custom.apply('p-4 bg-$brand-content', false), /padding: 4rem/,
+            'готовое правило p-$ унаследовано');
+        assert.match(custom.apply('p-4 bg-$brand-content', false), /background-color: var\(--brand-content\)/,
+            'длинная переменная заменяется раньше короткой');
+        assert.match(custom.apply('brand-2', false), /color: var\(--brand-2\)/);
+        assert.match(custom.apply('shadow-8', false), /box-shadow: 0 0 8px var\(--brand\)/);
+
+        custom.vars['$brand'] = 'red';
+        custom.rules['tone-$'] = [['outline-color', '$']];
+        assert.match(custom.apply('bg-$brand tone-blue', false), /background-color: red/,
+            'прямая мутация vars подхватывается');
+        assert.match(custom.apply('tone-blue', false), /outline-color: blue/,
+            'прямая мутация rules сбрасывает кэш шаблонов');
+        assert.equal(Pulsar.apply('tone-blue', false), '',
+            'кастомный инстанс не меняет базовый');
+    });
+
+    it('extend:false, per-call override и defaults', () => {
+        const Pulse = loadPulse();
+        const Pulsar = Pulse.pulsar;
+
+        const tiny = Pulsar.create({
+            extend: false,
+            vars: { '$ink': 'var(--ink)' },
+            rules: { 'ink-$': [['color', '$']] }
+        });
+        assert.equal(tiny.apply('p-4', false), '', 'готовые правила не подключены');
+        assert.equal(tiny.apply('ink-$ink', false), 'color: var(--ink)');
+
+        const defaults = Pulsar.defaults;
+        const restored = Pulsar.create({
+            extend: false,
+            vars: defaults.vars,
+            rules: defaults.rules
+        });
+        assert.match(restored.apply('p-2', false), /padding: 2rem/,
+            'готовые vars/rules можно передать вручную');
+
+        const override = Pulsar.apply('tag', {
+            braces: false,
+            extend: false,
+            rules: { 'tag': [['color', 'red']] }
+        });
+        assert.equal(override, 'color: red');
+        assert.equal(Pulsar.apply('tag', false), '',
+            'per-call правило не сохраняется в инстансе');
+    });
+
+    it('configure/reset, нормализация и специфичность правил', () => {
+        const Pulse = loadPulse();
+        const Pulsar = Pulse.pulsar;
+
+        Pulsar.configure({
+            vars: { '$brand': 'var(--brand)' },
+            rules: {
+                'brand-$': [['color', '$']],
+                'box': { padding: '1rem', 'border-color': 'var(--brand)' }
+            }
+        });
+        assert.equal(Pulsar.apply('brand-$brand', false), 'color: var(--brand)');
+        assert.match(Pulsar.apply('box', false), /padding: 1rem/);
+        assert.match(Pulsar.apply('box', false), /border-color: var\(--brand\)/);
+        assert.throws(() => { Pulsar.rules['bad-$-$'] = [['color', '$']]; }, /только один/);
+
+        Pulsar.configure({
+            replace: true,
+            vars: { '$only': 'red' },
+            rules: { 'only-$': [['color', '$']] }
+        });
+        assert.equal(Pulsar.apply('p-1', false), '', 'replace очищает готовые правила');
+        assert.equal(Pulsar.apply('only-$only', false), 'color: red');
+
+        Pulsar.reset();
+        assert.equal(Pulsar.apply('brand-1', false), '');
+        assert.match(Pulsar.apply('p-3', false), /padding: 3rem/);
+
+        assert.equal(Pulsar.apply('gap-x-4', false), 'column-gap: 4rem',
+            'специфичный gap-x-$ важнее gap-$');
+        assert.equal(Pulsar.apply('ring-offset-2', false), '--ring-offset-width: 2');
+        assert.equal(Pulsar.apply('col-span-2', false), 'grid-column: span 2 / span 2',
+            'все "$" в шаблоне значения заменяются');
+        assert.equal(Pulsar.apply('inset-x-2', false), 'left: 2rem; right: 2rem');
+        assert.equal(Pulsar.apply('scale-x-50', false), 'transform: scaleX(50)');
+        assert.equal(Pulsar.apply('rounded-$radius-box', false), 'border-radius: var(--radius-box)');
+    });
+
+    it('styles.use() принимает кастомный инстанс и vars/rules', () => {
+        const Pulse = loadPulse();
+        const custom = Pulse.pulsar.create({
+            extend: false,
+            rules: { 'ink': [['color', 'var(--ink)']] }
+        });
+        Pulse.styles.use(custom);
+        assert.equal(Pulse.pulsar, custom);
+        assert.equal(Pulse.styles.apply('ink'), 'color: var(--ink)');
+
+        const configured = Pulse.pulsar.create();
+        assert.equal(configured.apply('ink', false), 'color: var(--ink)',
+            'дочерний инстанс наследует текущие rules');
+        Pulse.styles.use(configured, {
+            extend: false,
+            vars: { '$tone': 'var(--tone)' },
+            rules: { 'tone-$': [['color', '$']] }
+        });
+        assert.equal(Pulse.styles.apply('tone-$tone'), 'color: var(--tone)');
+        assert.equal(Pulse.styles.apply('ink'), '',
+            'extend:false в styles.use() очищает унаследованные rules');
+        assert.equal(Pulse.styles.apply('tag', {
+            extend: false,
+            rules: { 'tag': [['color', 'red']] }
+        }), 'color: red', 'styles.apply() принимает разовые vars/rules');
+    });
+});
+
+/* =========================================================================
+   PULSE 1.1 — ДОСТУПНОСТЬ
+   ========================================================================= */
+describe('1.1 — a11y: фокус, live-регионы, модальные окна', () => {
+    it('getFocusable фильтрует и сортирует, focusElement добавляет tabindex', () => {
+        const Pulse = loadPulse();
+        const box = document.createElement('div');
+        box.innerHTML =
+            '<a id="link" href="#x">link</a>' +
+            '<a id="nolink">no href</a>' +
+            '<button id="disabled" disabled>x</button>' +
+            '<button id="hidden" hidden>x</button>' +
+            '<button id="aria-hidden" aria-hidden="true">x</button>' +
+            '<input id="secret" type="hidden">' +
+            '<span id="high" tabindex="2">2</span>' +
+            '<span id="zero" tabindex="0">0</span>' +
+            '<span id="minus" tabindex="-1">-1</span>';
+        document.body.appendChild(box);
+        const ids = Pulse.a11y.getFocusable(box).map(element => element.getAttribute('id'));
+        assert.deepEqual(ids, ['high', 'link', 'zero']);
+
+        const plain = document.createElement('div');
+        document.body.appendChild(plain);
+        assert.equal(Pulse.a11y.focusElement(plain), true);
+        assert.equal(document.activeElement, plain);
+        assert.equal(plain.getAttribute('tabindex'), '-1');
+        plain.dispatchEvent(new TEvent('blur', { bubbles: false }));
+        assert.equal(plain.hasAttribute('tabindex'), false, 'tabindex снят после blur');
+
+        const outside = document.createElement('button');
+        document.body.appendChild(outside);
+        outside.focus();
+        const restore = Pulse.a11y.saveFocus();
+        const inner = document.createElement('button');
+        document.body.appendChild(inner);
+        inner.focus();
+        restore();
+        assert.equal(document.activeElement, outside);
+    });
+
+    it('focus trap: Tab по кругу, Escape и возврат фокуса', () => {
+        const Pulse = loadPulse();
+        const outside = document.createElement('button');
+        outside.textContent = 'outside';
+        document.body.appendChild(outside);
+        outside.focus();
+
+        const modal = document.createElement('div');
+        modal.innerHTML = '<button id="a">A</button><button id="b">B</button>';
+        document.body.appendChild(modal);
+        const a = modal.querySelector('#a');
+        const b = modal.querySelector('#b');
+
+        const trap = Pulse.a11y.createFocusTrap(modal);
+        assert.equal(trap.active, true);
+        assert.equal(document.activeElement, a, 'фокус перешёл к первому элементу');
+
+        b.focus();
+        const forward = new TEvent('keydown', { bubbles: true, cancelable: true });
+        forward.key = 'Tab';
+        b.dispatchEvent(forward);
+        assert.equal(forward.defaultPrevented, true);
+        assert.equal(document.activeElement, a, 'Tab с последнего элемента уходит на первый');
+
+        a.focus();
+        const backward = new TEvent('keydown', { bubbles: true, cancelable: true });
+        backward.key = 'Tab';
+        backward.shiftKey = true;
+        a.dispatchEvent(backward);
+        assert.equal(backward.defaultPrevented, true);
+        assert.equal(document.activeElement, b, 'Shift+Tab с первого элемента уходит на последний');
+
+        const escape = new TEvent('keydown', { bubbles: true, cancelable: true });
+        escape.key = 'Escape';
+        modal.dispatchEvent(escape);
+        assert.equal(trap.active, false);
+        assert.equal(document.activeElement, outside, 'фокус возвращён наружу');
+
+        const again = Pulse.a11y.createFocusTrap(modal, { onEscape(event) { event.preventDefault(); } });
+        again.deactivate();
+        assert.equal(again.active, false);
+    });
+
+    it('announce создаёт aria-live-регионы и очищается', () => {
+        const Pulse = loadPulse();
+        const polite = Pulse.a11y.announce('Сохранено');
+        assert.ok(polite);
+        assert.equal(polite.getAttribute('role'), 'status');
+        assert.equal(polite.getAttribute('aria-live'), 'polite');
+        assert.equal(polite.getAttribute('aria-atomic'), 'true');
+        assert.equal(polite.textContent, 'Сохранено');
+        assert.equal(polite.parentNode, document.body);
+        assert.match(polite.style.position, /absolute/);
+
+        const assertive = Pulse.a11y.announce('Ошибка', { politeness: 'assertive', timeout: 0 });
+        assert.equal(assertive.getAttribute('role'), 'alert');
+        assert.equal(assertive.textContent, 'Ошибка');
+        assert.notEqual(polite, assertive);
+
+        Pulse.a11y.clearAnnouncements();
+        assert.equal(polite.textContent, '');
+        assert.equal(assertive.textContent, '');
+    });
+
+    it('modal: aria, блокировка фона, Escape/backdrop и восстановление', () => {
+        const Pulse = loadPulse();
+        const background = document.createElement('button');
+        background.textContent = 'background';
+        document.body.appendChild(background);
+        background.focus();
+
+        const modal = document.createElement('div');
+        modal.setAttribute('hidden', '');
+        modal.innerHTML = '<h2 id="modal-title">Заголовок</h2><button id="ok">OK</button>';
+        document.body.appendChild(modal);
+        const ok = modal.querySelector('#ok');
+
+        const controller = Pulse.a11y.createModal(modal, { labelledBy: 'modal-title' });
+        assert.ok(controller);
+        assert.equal(controller.isOpen, true);
+        assert.equal(modal.hasAttribute('hidden'), false);
+        assert.equal(modal.getAttribute('role'), 'dialog');
+        assert.equal(modal.getAttribute('aria-modal'), 'true');
+        assert.equal(modal.getAttribute('aria-labelledby'), 'modal-title');
+        assert.equal(document.activeElement, ok);
+        assert.equal(background.getAttribute('aria-hidden'), 'true');
+        assert.equal(document.body.style.overflow, 'hidden');
+
+        const escape = new TEvent('keydown', { bubbles: true, cancelable: true });
+        escape.key = 'Escape';
+        modal.dispatchEvent(escape);
+        assert.equal(controller.isOpen, false);
+        assert.equal(document.activeElement, background);
+        assert.equal(background.hasAttribute('aria-hidden'), false);
+        assert.equal(document.body.style.overflow, '');
+        assert.equal(modal.hasAttribute('hidden'), true, 'исходное hidden восстановлено');
+        assert.equal(modal.hasAttribute('role'), false);
+
+        controller.open();
+        assert.equal(controller.isOpen, true);
+        modal.dispatchEvent(new TEvent('click', { bubbles: true, cancelable: true }));
+        assert.equal(controller.isOpen, false, 'клик по backdrop закрывает');
+        controller.destroy();
+    });
+
+    it('prefers-reduced-motion и motionSafe', () => {
+        const Pulse = loadPulse();
+        const listeners = [];
+        global.matchMedia = () => ({
+            matches: true,
+            addEventListener(type, fn) { if (type === 'change') listeners.push(fn); },
+            removeEventListener(type, fn) {
+                if (type !== 'change') return;
+                const index = listeners.indexOf(fn);
+                if (index >= 0) listeners.splice(index, 1);
+            }
+        });
+        assert.equal(Pulse.a11y.prefersReducedMotion(), true);
+        assert.equal(Pulse.a11y.prefersReducedMotionQuery.matches, true);
+
+        let current = null;
+        const off = Pulse.a11y.onReducedMotionChange(value => { current = value; }, { immediate: true });
+        assert.equal(current, true);
+        assert.equal(listeners.length, 1);
+        listeners[0]({ matches: false });
+        assert.equal(current, false);
+        off();
+        assert.equal(listeners.length, 0);
+
+        assert.equal(Pulse.a11y.motionSafe(() => 'animate'), undefined);
+        assert.equal(Pulse.a11y.motionSafe(() => 'animate', () => 'instant'), 'instant');
+    });
+});
+
+/* =========================================================================
+   PULSE 1.1 — РОУТЕР
+   ========================================================================= */
+function mountWithRouter(Pulse, options, markup, configure) {
+    const app = Pulse.createApp();
+    const router = Pulse.createRouter(options);
+    if (typeof configure === 'function') configure(router, app);
+    Pulse.useRouter(app, router);
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    host.innerHTML = markup || '<router-view></router-view>';
+    app.mount(host);
+    return { app, router, host };
+}
+function wait(ms = 10) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+}
+function page(className, text, extra) {
+    return {
+        $html: '<div class="' + className + '">' + text + '</div>' + (extra || '')
+    };
+}
+
+describe('1.1 — роутер: базовые маршруты, параметры и named routes', () => {
+    it('history по умолчанию, params/query, resolve и currentRoute', async () => {
+        const Pulse = loadPulse();
+        const { router, host } = mountWithRouter(Pulse, {
+            history: Pulse.createMemoryHistory('/'),
+            routes: [
+                { path: '/', name: 'home', component: page('home', 'Home') },
+                {
+                    path: '/users/:id', name: 'user',
+                    component: {
+                        $html: '<div class="user"><span class="id" data-text="$route.params.id">' +
+                            '</span><span class="tab" data-text="$query.tab"></span></div>'
+                    }
+                }
+            ]
+        });
+        await router.isReady();
+        await Pulse.nextTick();
+        assert.ok(host.querySelector('.home'));
+        assert.equal(router.currentRoute.name, 'home');
+        assert.equal(router.currentRoute.path, '/');
+
+        const result = await router.push('/users/42?tab=info');
+        await Pulse.nextTick();
+        assert.equal(result.name, 'user');
+        assert.equal(result.params.id, '42');
+        assert.equal(result.query.tab, 'info');
+        assert.equal(router.currentRoute.fullPath, '/users/42?tab=info');
+        assert.equal(router.currentRoute.href, '/users/42?tab=info');
+        assert.equal(host.querySelector('.id').textContent, '42');
+        assert.equal(host.querySelector('.tab').textContent, 'info');
+
+        const resolved = router.resolve({ name: 'user', params: { id: 7 }, query: { tab: 'x' } });
+        assert.equal(resolved.path, '/users/7');
+        assert.equal(resolved.fullPath, '/users/7?tab=x');
+        assert.equal(router.href({ name: 'user', params: { id: 8 } }), '/users/8');
+        assert.equal(router.isActive('/users/42'), true);
+        assert.equal(router.isActive({ name: 'user', params: { id: 42 }, query: { tab: 'info' } }, true), true);
+
+        await router.push({ path: '/users/:id', params: { id: 9 } });
+        assert.equal(router.currentRoute.path, '/users/9');
+    });
+
+    it('static route важнее параметра, named push и hash', async () => {
+        const Pulse = loadPulse();
+        const { router, host } = mountWithRouter(Pulse, {
+            history: Pulse.createMemoryHistory('/'),
+            routes: [
+                { path: '/', component: page('home', 'Home') },
+                { path: '/users/new', name: 'new-user', component: page('new-user', 'New') },
+                { path: '/users/:id', name: 'user', component: page('user', 'User') },
+                { path: '/scroll', name: 'scroll', component: page('scroll', 'Scroll') }
+            ]
+        });
+        await router.isReady();
+        await router.push('/users/new');
+        assert.ok(host.querySelector('.new-user'), 'статический /users/new выигрывает у :id');
+        await router.push('/users/5');
+        assert.ok(host.querySelector('.user'));
+        await router.push({ name: 'scroll', hash: '#part' });
+        assert.equal(router.currentRoute.path, '/scroll');
+        assert.equal(router.currentRoute.hash, '#part');
+        assert.equal(router.currentRoute.fullPath, '/scroll#part');
+    });
+
+    it('вложенные маршруты и index-child', async () => {
+        const Pulse = loadPulse();
+        const { router, host } = mountWithRouter(Pulse, {
+            history: Pulse.createMemoryHistory('/admin'),
+            routes: [{
+                path: '/admin',
+                component: {
+                    $html: '<div class="admin"><span class="admin-title">Admin</span><router-view></router-view></div>'
+                },
+                children: [
+                    { path: '', name: 'admin-home', component: page('admin-home', 'Admin home') },
+                    { path: 'users', name: 'admin-users', component: page('admin-users', 'Admin users') }
+                ]
+            }]
+        });
+        await router.isReady();
+        await Pulse.nextTick();
+        assert.ok(host.querySelector('.admin'));
+        assert.ok(host.querySelector('.admin-home'), 'index-child отрисован во вложенном router-view');
+        assert.equal(router.currentRoute.matched.length, 2);
+
+        await router.push('/admin/users');
+        await Pulse.nextTick();
+        assert.ok(host.querySelector('.admin'));
+        assert.ok(host.querySelector('.admin-users'));
+        assert.equal(host.querySelector('.admin-home'), null);
+        assert.equal(router.currentRoute.name, 'admin-users');
+    });
+
+    it('router-link: href, active/exact-active и aria-current', async () => {
+        const Pulse = loadPulse();
+        const { router, host } = mountWithRouter(Pulse, {
+            history: Pulse.createMemoryHistory('/'),
+            routes: [
+                { path: '/', component: page('home', 'Home') },
+                { path: '/users/:id', name: 'user', component: page('user', 'User') }
+            ]
+        }, '<router-view></router-view><router-link id="user-link" data-to="/users/7">User</router-link>');
+        await router.isReady();
+        const wrapper = host.querySelector('#user-link');
+        assert.ok(wrapper, 'router-link смонтирован');
+        const anchor = wrapper.querySelector('a');
+        assert.equal(anchor.getAttribute('href'), '/users/7');
+        assert.equal(anchor.getAttribute('aria-current'), null);
+
+        await router.push('/users/7');
+        await Pulse.nextTick();
+        assert.equal(anchor.getAttribute('aria-current'), 'page');
+        assert.ok(anchor.classList.contains('router-link-active'));
+        assert.ok(anchor.classList.contains('router-link-exact-active'));
+
+        const click = fire(anchor, 'click');
+        assert.equal(click.defaultPrevented, true, 'клик по router-link отменяет переход браузера');
+        await wait();
+        assert.equal(router.currentRoute.path, '/users/7');
+    });
+});
+
+describe('1.1 — роутер: guard-ы, redirect, 404 и lazy', () => {
+    it('beforeEach redirect, beforeEnter abort, afterEach и duplicate', async () => {
+        const Pulse = loadPulse();
+        const calls = [];
+        const { router } = mountWithRouter(Pulse, {
+            history: Pulse.createMemoryHistory('/'),
+            routes: [
+                { path: '/', component: page('home', 'Home') },
+                { path: '/login', component: page('login', 'Login') },
+                { path: '/private', component: page('private', 'Private') },
+                {
+                    path: '/blocked',
+                    beforeEnter() { calls.push('enter:/blocked'); return false; },
+                    component: page('blocked', 'Blocked')
+                }
+            ]
+        }, null, routerObject => {
+            routerObject.beforeEach((to, from) => {
+                calls.push('before:' + to.path);
+                if (to.path === '/private') return { path: '/login' };
+            });
+            routerObject.afterEach((to, from, failure) => {
+                calls.push('after:' + to.path + (failure ? ':' + failure.type : ''));
+            });
+        });
+        await router.isReady();
+
+        const aborted = await router.push('/blocked');
+        assert.equal(Pulse.isNavigationFailure(aborted), true);
+        assert.equal(Pulse.isNavigationFailure(aborted, Pulse.NavigationFailureType.aborted), true);
+        assert.equal(router.currentRoute.path, '/');
+        assert.ok(calls.includes('enter:/blocked'));
+        assert.ok(calls.some(name => name.startsWith('after:/blocked:aborted')));
+
+        const redirected = await router.push('/private');
+        assert.equal(router.currentRoute.path, '/login');
+        assert.equal(redirected.path, '/login');
+        assert.equal(redirected.redirectedFrom.path, '/private');
+        assert.ok(calls.includes('before:/login'));
+
+        const duplicate = await router.push('/login');
+        assert.equal(Pulse.isNavigationFailure(duplicate, Pulse.NavigationFailureType.duplicated), true);
+    });
+
+    it('setNotFound и catch-all компонент', async () => {
+        const Pulse = loadPulse();
+        const { router, host } = mountWithRouter(Pulse, {
+            history: Pulse.createMemoryHistory('/'),
+            routes: [{ path: '/', component: page('home', 'Home') }]
+        }, null, routerObject => {
+            routerObject.setNotFound({ $html: '<p class="notfound">404</p>' });
+        });
+        await router.isReady();
+        assert.equal(router.hasRoute('pulse-not-found'), true);
+        await router.push('/missing/deep');
+        await Pulse.nextTick();
+        assert.ok(host.querySelector('.notfound'));
+        assert.equal(router.currentRoute.name, 'pulse-not-found');
+        assert.equal(router.currentRoute.params.pathMatch, 'missing/deep');
+    });
+
+    it('lazy-маршрут загружается один раз, поддерживает module.default', async () => {
+        const Pulse = loadPulse();
+        let loads = 0;
+        const { router, host } = mountWithRouter(Pulse, {
+            history: Pulse.createMemoryHistory('/'),
+            routes: [
+                { path: '/', component: page('home', 'Home') },
+                {
+                    path: '/lazy',
+                    component() {
+                        loads++;
+                        return Promise.resolve({ default: { $html: '<p class="lazy">Lazy</p>' } });
+                    }
+                }
+            ]
+        });
+        await router.isReady();
+        await router.push('/lazy');
+        await Pulse.nextTick();
+        assert.equal(loads, 1);
+        assert.ok(host.querySelector('.lazy'));
+        await router.push('/');
+        await router.push('/lazy');
+        assert.equal(loads, 1, 'повторный переход не загружает модуль заново');
+    });
+});
+
+describe('1.1 — роутер: фокус, анонсы, scroll и history-режимы', () => {
+    it('после навигации: focus, title, aria-live и scrollBehavior', async () => {
+        const Pulse = loadPulse();
+        const scrolls = [];
+        global.scrollTo = options => scrolls.push(options);
+        const { router, host } = mountWithRouter(Pulse, {
+            history: Pulse.createMemoryHistory('/'),
+            scrollBehavior(to) {
+                return { left: 0, top: to.meta && to.meta.top ? to.meta.top : 0 };
+            },
+            routes: [
+                {
+                    path: '/',
+                    component: { $html: '<h1 class="home-title" data-route-focus tabindex="-1">Home</h1>' }
+                },
+                {
+                    path: '/next',
+                    meta: { title: 'Next title', announce: 'Открыта страница Next', top: 120 },
+                    component: { $html: '<div><h1 class="next-title" data-route-focus tabindex="-1">Next</h1></div>' }
+                }
+            ]
+        });
+        await router.isReady();
+        await Pulse.nextTick();
+        const outside = document.createElement('button');
+        document.body.appendChild(outside);
+        outside.focus();
+        scrolls.length = 0;
+
+        await router.push('/next');
+        await Pulse.nextTick();
+        assert.equal(router.currentRoute.path, '/next');
+        assert.equal(document.activeElement, host.querySelector('.next-title'),
+            'фокус переведён на data-route-focus');
+        assert.equal(document.title, 'Next title');
+        const live = document.querySelector('[data-pulse-live="polite"]');
+        assert.ok(live);
+        assert.equal(live.textContent, 'Открыта страница Next');
+        assert.equal(scrolls[scrolls.length - 1].top, 120, 'scrollBehavior применил позицию');
+        Pulse.a11y.clearAnnouncements();
+    });
+
+    it('scroll restoration при back и прокрутка к hash-цели', async () => {
+        const Pulse = loadPulse();
+        const scrolls = [];
+        global.scrollTo = options => scrolls.push(options);
+        global.scrollX = 15;
+        global.scrollY = 25;
+        const originalScrollIntoView = Element.prototype.scrollIntoView;
+        Element.prototype.scrollIntoView = function (options) { this._scrollIntoView = options; };
+        try {
+            const { router, host } = mountWithRouter(Pulse, {
+                history: Pulse.createMemoryHistory('/a'),
+                routes: [
+                    { path: '/a', component: page('a', 'A') },
+                    { path: '/b', component: page('b', 'B') },
+                    {
+                        path: '/hash',
+                        component: { $html: '<section><h1 id="section">Section</h1></section>' }
+                    }
+                ]
+            });
+            await router.isReady();
+            await router.push('/b');
+            scrolls.length = 0;
+            global.scrollX = 99;
+            global.scrollY = 100;
+            router.back();
+            await wait(30);
+            assert.equal(router.currentRoute.path, '/a');
+            assert.equal(scrolls[scrolls.length - 1].top, 25, 'позиция /a восстановлена из кэша');
+
+            await router.push('/hash#section');
+            await Pulse.nextTick();
+            const section = host.querySelector('#section');
+            assert.ok(section._scrollIntoView, 'hash-цель прокручена');
+            assert.equal(section._scrollIntoView.block, 'start');
+        } finally {
+            if (originalScrollIntoView) Element.prototype.scrollIntoView = originalScrollIntoView;
+            else delete Element.prototype.scrollIntoView;
+            Pulse.a11y.clearAnnouncements();
+        }
+    });
+
+    it('createWebHistory: location, createHref, push/replace и popstate', () => {
+        const Pulse = loadPulse();
+        const mock = installBrowserMock({ pathname: '/app/users', search: '?x=1', hash: '#h' });
+        const history = Pulse.createWebHistory('/app');
+        assert.equal(history.mode, 'history');
+        assert.equal(history.location, '/users?x=1#h');
+        assert.equal(history.createHref('/next'), '/app/next');
+
+        history.push('/next?y=2', { page: 2 });
+        assert.equal(mock.state.pathname, '/app/next');
+        assert.equal(mock.state.search, '?y=2');
+        assert.equal(history.location, '/next?y=2');
+        assert.deepEqual(history.state, { page: 2 });
+
+        history.replace('/replaced', { page: 3 });
+        assert.equal(history.location, '/replaced');
+        assert.deepEqual(history.state, { page: 3 });
+
+        mock.state.pathname = '/application';
+        assert.equal(history.location, '/application', 'base не вырезается из похожего префикса');
+        mock.state.pathname = '/app';
+        assert.equal(history.location, '/', 'точное совпадение base даёт /');
+
+        const seen = [];
+        const off = history.listen(info => seen.push(info.location));
+        mock.state.pathname = '/app/other';
+        mock.state.search = '';
+        mock.state.hash = '';
+        mock.dispatch('popstate', { type: 'popstate' });
+        assert.deepEqual(seen, ['/other']);
+        off();
+        history.stop();
+    });
+
+    it('createWebHashHistory и router в hash-режиме', async () => {
+        const Pulse = loadPulse();
+        const mock = installBrowserMock({ pathname: '/', hash: '#/app/users?tab=1' });
+        const history = Pulse.createWebHashHistory('/app');
+        assert.equal(history.mode, 'hash');
+        assert.equal(history.location, '/users?tab=1');
+        assert.equal(history.createHref('/next'), '#/app/next');
+
+        history.push('/next?x=1');
+        assert.equal(mock.state.hash, '#/app/next?x=1');
+        assert.equal(history.location, '/next?x=1');
+        const seen = [];
+        const off = history.listen(info => seen.push(info.location));
+        mock.state.hash = '#/app/other';
+        mock.dispatch('hashchange', { type: 'hashchange' });
+        assert.deepEqual(seen, ['/other']);
+        off();
+        mock.state.hash = '#/application';
+        assert.equal(history.location, '/application', 'hash-base не трогает похожий префикс');
+        mock.state.hash = '#/app/users?tab=1';
+
+        const router = Pulse.createRouter({
+            history,
+            routes: [
+                { path: '/users', component: page('hash-users', 'Users') },
+                { path: '/next', component: page('hash-next', 'Next') }
+            ]
+        });
+        const app = Pulse.createApp();
+        Pulse.useRouter(app, router);
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        host.innerHTML = '<router-view></router-view>';
+        app.mount(host);
+        await router.isReady();
+        await Pulse.nextTick();
+        assert.ok(host.querySelector('.hash-users'));
+        await router.push('/next');
+        assert.equal(mock.state.hash, '#/app/next');
+        assert.ok(host.querySelector('.hash-next'));
+    });
+
+    it('router с createWebHistory обновляет URL', async () => {
+        const Pulse = loadPulse();
+        const mock = installBrowserMock({ pathname: '/' });
+        const web = Pulse.createWebHistory();
+        const app = Pulse.createApp();
+        const router = Pulse.createRouter({
+            history: web,
+            routes: [
+                { path: '/', component: page('web-home', 'Home') },
+                { path: '/about', component: page('web-about', 'About') }
+            ]
+        });
+        Pulse.useRouter(app, router);
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        host.innerHTML = '<router-view></router-view>';
+        app.mount(host);
+        await router.isReady();
+        await router.push('/about');
+        assert.equal(mock.state.pathname, '/about');
+        assert.ok(host.querySelector('.web-about'));
+    });
+});
+
+function installBrowserMock(initial) {
+    const state = {
+        pathname: initial.pathname || '/',
+        search: initial.search || '',
+        hash: initial.hash || ''
+    };
+    const listeners = Object.create(null);
+    function applyUrl(url) {
+        let value = String(url);
+        state.hash = '';
+        const hashIndex = value.indexOf('#');
+        if (hashIndex >= 0) {
+            state.hash = value.slice(hashIndex);
+            value = value.slice(0, hashIndex);
+        }
+        state.search = '';
+        const queryIndex = value.indexOf('?');
+        if (queryIndex >= 0) {
+            state.search = value.slice(queryIndex);
+            value = value.slice(0, queryIndex);
+        }
+        if (value) state.pathname = value[0] === '/' ? value : '/' + value;
+    }
+    global.location = state;
+    global.history = {
+        state: null,
+        pushState(value, title, url) { this.state = value; applyUrl(url); },
+        replaceState(value, title, url) { this.state = value; applyUrl(url); },
+        go() {}
+    };
+    global.addEventListener = (type, fn) => {
+        if (!listeners[type]) listeners[type] = [];
+        listeners[type].push(fn);
+    };
+    global.removeEventListener = (type, fn) => {
+        const list = listeners[type];
+        if (!list) return;
+        const index = list.indexOf(fn);
+        if (index >= 0) list.splice(index, 1);
+    };
+    return {
+        state,
+        listeners,
+        dispatch(type, event) {
+            for (const fn of [...(listeners[type] || [])]) fn(event);
+        }
+    };
+}

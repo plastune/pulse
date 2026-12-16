@@ -12,7 +12,7 @@
 npm install
 npm run check     # синтаксис + типы + тесты
 npm run build     # dist/ (UMD prod, ESM dev/prod, sourcemaps)
-npm run size      # бюджет gzip (15 KB, сейчас превышен — см. CHANGELOG)
+npm run size      # бюджет gzip 37 KB (роутер + a11y + стили, см. CHANGELOG)
 PULSE_LIB=dist/pulse.min.js npm test
 ```
 

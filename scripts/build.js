@@ -19,7 +19,9 @@ const ESM_EXPORTS = [
     'unmount', 'nextTick', 'flushSync', 'batch', 'startTransition', 'watch',
     'dispose', 'effect', 'watchEffect', 'effectScope', 'onScopeDispose', 'toRaw',
     'markRaw', 'isReactive', 'isReadonly', 'isShallow', 'shallowReactive',
-    'readonly', 'register', 'registerGlobals'
+    'readonly', 'register', 'registerGlobals',
+    'createRouter', 'createWebHistory', 'createWebHashHistory', 'createMemoryHistory',
+    'useRouter', 'isNavigationFailure', 'NavigationFailureType', 'a11y', 'styles'
 ];
 
 function gzipSize(text) {

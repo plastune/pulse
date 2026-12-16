@@ -1,6 +1,6 @@
-# Pulse 1.0
+# WIP: Pulse 1.1
 
-Компактная реактивная UI-библиотека без зависимостей и без сборки: один файл, `Proxy`-реактивность, декларативные шаблоны прямо в HTML, изолированные приложения и компоненты с собственным состоянием.
+Компактная реактивная UI-библиотека без зависимостей и без сборки: один файл, `Proxy`-реактивность, декларативные шаблоны прямо в HTML, изолированные приложения, компоненты с собственным состоянием, роутер, доступность и scoped-стили.
 
 ---
 
@@ -9,6 +9,9 @@
 - **Реактивное хранилище** — глубокие `Proxy` для plain-объектов, массивов, `Map` и `Set`; кэшируемые вычисляемые поля, наблюдатели с `immediate`/`once`/`deep`/`flush`, `readonly`, `shallowReactive`.
 - **Шаблоны в HTML** — интерполяция `${...}`, условия с `else`-цепочками, keyed-списки (LIS-реконсиляция), классы, стили, атрибуты, события, двусторонние формы.
 - **Компоненты** — свои теги, readonly-пропсы с валидацией, локальное состояние, именованные и scoped-слоты, события `$emit`, полный жизненный цикл, `provide`/`inject`, `$shouldUpdate` и `memo()`.
+- **Маршрутизация** — history/hash/memory-режимы, вложенные маршруты, `params`/`query`/`hash`, named routes, guards, redirect, 404, lazy-компоненты, scroll restoration, focus management и анонсы для скринридеров.
+- **Доступность** — focus trap и возврат фокуса, `aria-live`-анонсер, helper модальных окон, `prefers-reduced-motion`.
+- **Стили** — scoped CSS компонентов через `$style`, `:global(...)`, реактивные стили, подключение внешних CSS и utility-библиотек: встроенной `pulsar.js` и Tailwind.
 - **Изолированные приложения** — `createApp()` с собственными компонентами, глобалами, `provide`, `refs`, `selectSyncs` и конфигурацией. Несколько приложений независимо живут на одной странице.
 - **Обработка ошибок** — `<pulse-error-boundary>` с fallback-слотом, `$errorCaptured`, компонентный стек в `errorHandler`.
 - **Безопасный DSL** — только пути, литералы и вызовы методов. CSP-safe, без `eval`/`new Function`; блокировка prototype pollution, опасных URL-схем, inline `on*` и `srcdoc`, хук `sanitizeHTML`.
@@ -28,6 +31,9 @@
 - [Приложения](#приложения)
 - [Реактивность](#реактивность)
 - [Компоненты](#компоненты)
+- [Маршрутизация](#маршрутизация)
+- [Доступность (a11y)](#доступность-a11y)
+- [Стили компонентов](#стили-компонентов)
 - [Ошибки и безопасность](#ошибки-и-безопасность)
 - [Обновления и планировщик](#обновления-и-планировщик)
 - [Полный пример](#полный-пример)
@@ -839,6 +845,595 @@ Pulse.component({
 
 ---
 
+## Маршрутизация
+
+Роутер — часть `pulse.js`, отдельная установка не нужна. Он предоставляет `<router-view>`, `<router-link>`, history/hash/memory-режимы, вложенные маршруты, guards, lazy-загрузку и интеграцию с фокусом и `aria-live`.
+
+### Быстрый старт
+
+```js
+const router = Pulse.createRouter({
+  history: Pulse.createWebHistory('/app'),
+  routes: [
+    {
+      path: '/',
+      name: 'home',
+      component: { $name: 'page-home', $html: '<h1 data-route-focus>Главная</h1>' }
+    },
+    {
+      path: '/users/:id',
+      name: 'user',
+      component: {
+        $name: 'page-user',
+        $html: '<article><h1 data-route-focus>Пользователь ${$route.params.id}</h1>' +
+               '<p>Вкладка: ${$query.tab}</p></article>'
+      }
+    },
+    {
+      path: '/:pathMatch(.*)*',
+      name: 'not-found',
+      component: { $name: 'page-404', $html: '<h1 data-route-focus>404</h1>' }
+    }
+  ]
+});
+
+const app = Pulse.createApp();
+app.use(router);          // то же, что Pulse.useRouter(app, router)
+app.mount(document.body); // router-view уже должен быть в DOM
+await router.isReady();
+```
+
+```html
+<nav>
+  <router-link data-to="/">Главная</router-link>
+  <router-link data-to="/users/7">Пользователь</router-link>
+</nav>
+
+<router-view></router-view>
+```
+
+`app.use(router)` сразу запускает начальную навигацию. Если нужен ручной старт:
+
+```js
+const router = Pulse.createRouter({ autoStart: false, /* ... */ });
+app.use(router);
+app.mount(document.body);
+await router.start();
+```
+
+### History, hash и memory
+
+```js
+Pulse.createWebHistory('/app'); // History API; сервер должен отдавать index.html на /app/*
+Pulse.createWebHashHistory();   // #/users/7 — удобно для статического хостинга
+Pulse.createMemoryHistory('/users/7'); // тесты и SSR без window.history
+```
+
+В history-режиме `base` вырезается из `location.pathname` и добавляется в `href`. В hash-режиме маршрут, query и hash хранятся после `#`, например `#/users/7?tab=info#details`.
+
+### Параметры, query и named routes
+
+- `:id` — обязательный параметр.
+- `:id?` — необязательный.
+- `:rest*` — ноль и более сегментов; `:rest+` — один и более.
+- `:id(\\d+)` — параметр с регулярным выражением.
+- `*` или `/:pathMatch(.*)*` — wildcard/404.
+- Статические сегменты имеют приоритет над параметрами.
+
+```js
+await router.push('/users/42?tab=info#details');
+await router.push({ name: 'user', params: { id: 42 }, query: { tab: 'info' } });
+await router.replace({ path: '/users/:id', params: { id: 42 } });
+
+router.currentRoute; // RouteLocationNormalized | null
+router.resolve({ name: 'user', params: { id: 42 } }).href;
+router.href({ name: 'user', params: { id: 42 } });
+router.isActive('/users/42');              // с учётом вложенности
+router.isActive('/users/42?tab=info', true); // точное совпадение fullPath
+```
+
+В компонентах доступны `$router`, `$route`, `$params`, `$query` и `$route.hash`. В шаблонах используйте обычные пути: `${$route.params.id}`, `${$query.tab}`.
+
+Для named-ссылки в шаблоне зарегистрируйте функцию, возвращающую location-объект (в DSL нет литералов объектов):
+
+```js
+app.register('userLink', id => ({ name: 'user', params: { id } }));
+```
+
+```html
+<router-link data-to="userLink(7)">Пользователь</router-link>
+```
+
+`router-link` принимает `data-to` (обязательно), `data-replace`, `data-active-class`, `data-exact-active-class`, `data-aria-current-value`. Активной ссылка считается по вложенности, `exact` — по полному `fullPath`.
+
+### Вложенные маршруты
+
+Родительский компонент должен содержать собственный `<router-view>`. Пустой дочерний `path: ''` — index-маршрут.
+
+```js
+{
+  path: '/admin',
+  component: {
+    $name: 'page-admin',
+    $html: '<section><h1>Админка</h1><router-view></router-view></section>'
+  },
+  children: [
+    { path: '', name: 'admin-home', component: { $name: 'page-admin-home', $html: '<p>Обзор</p>' } },
+    { path: 'users', name: 'admin-users', component: { $name: 'page-admin-users', $html: '<p>Пользователи</p>' } }
+  ]
+}
+```
+
+`router.currentRoute.matched` содержит цепочку записей от корня к листу; глубина `<router-view>` определяется автоматически.
+
+### Guards, redirect и 404
+
+```js
+const router = Pulse.createRouter({
+  routes: [
+    { path: '/login', name: 'login', component: LoginPage },
+    { path: '/private', meta: { requiresAuth: true }, component: PrivatePage },
+    { path: '/old', redirect: '/new' },
+    { path: '/old-user/:id', redirect: to => ({ name: 'user', params: { id: to.params.id } }) },
+    {
+      path: '/checkout',
+      beforeEnter(to) {
+        if (!cart.items.length) return { name: 'home' }; // redirect
+        if (locked) return false;                        // отмена
+        return true;
+      },
+      component: CheckoutPage
+    }
+  ]
+});
+
+router.beforeEach((to, from) => {
+  if (to.meta.requiresAuth && !auth.user) {
+    return { name: 'login', query: { redirect: to.fullPath } };
+  }
+});
+
+router.afterEach((to, from, failure) => {
+  if (failure) console.warn(failure.type, failure.to.fullPath);
+});
+```
+
+- `false` из guard-а отменяет навигацию, location-объект/строка — перенаправляет.
+- `beforeEach` вызывается для каждой навигации, `beforeEnter` — при входе в конкретную запись.
+- `afterEach` получает `failure` (`aborted`, `cancelled`, `duplicated`, `redirected`, `error`).
+- Ошибки guard-ов и lazy-загрузки доступны через `router.onError(fn)`; `push()`/`replace()` в этом случае отклоняются.
+
+404 можно задать catch-all-маршрутом или отдельно:
+
+```js
+router.setNotFound({
+  component: { $name: 'page-404', $html: '<h1 data-route-focus>Страница не найдена</h1>' }
+});
+```
+
+`setNotFound` создаёт маршрут `/:pathMatch(.*)*` с именем `pulse-not-found`.
+
+### Lazy-маршруты
+
+```js
+{
+  path: '/users/:id',
+  name: 'user',
+  component: () => import('./pages/UserPage.js')
+}
+```
+
+Модуль может экспортировать компонент через `default`, `{ component }` или сам объект компонента. Загрузка кэшируется на записи маршрута, повторный переход не загружает модуль заново.
+
+### Скролл, фокус, title и анонсы
+
+После навигации роутер:
+
+1. обновляет `document.title`, если в `meta.title` задана строка;
+2. вызывает `scrollBehavior` (или прокручивает к `#hash`, сохранённой позиции, либо наверх);
+3. переводит фокус на `[data-route-focus]` → `[autofocus]` → `h1` → `[role="main"]` → `main` → корень view;
+4. отправляет сообщение в `aria-live` (`meta.announce`, иначе `meta.title`).
+
+```js
+const router = Pulse.createRouter({
+  focusOnInitial: false,    // начальная загрузка не трогает фокус (по умолчанию)
+  announceOnInitial: false, // и не анонсирует (по умолчанию)
+  scrollBehavior(to, from, savedPosition) {
+    if (savedPosition) return savedPosition; // back/forward
+    if (to.hash) return { el: to.hash, behavior: 'smooth' };
+    return { left: 0, top: 0 };
+  },
+  routes: [{
+    path: '/users/:id',
+    meta: {
+      title: 'Пользователь',
+      announce: 'Открыта страница пользователя',
+      focus: '[data-route-focus]',
+      live: 'polite',          // 'assertive' для важных переходов
+      requiresAuth: true
+    },
+    component: UserPage
+  }]
+});
+```
+
+Отключить поведение для маршрута: `meta: { focus: false }` или `meta: { announce: false }`. Функция `focus`/`announce` получает `(to, from, router)` и может вернуть `false`, селектор/элемент или строку.
+
+`scrollBehavior` может вернуть `{ left, top }`, `{ x, y }`, `{ el: '#id' | element, behavior }`, `false` или `savedPosition`. При `prefers-reduced-motion: reduce` роутер и `focusElement` используют `behavior: 'auto'`.
+
+### Программная навигация и ошибки
+
+```js
+const failure = await router.push('/private');
+if (Pulse.isNavigationFailure(failure, Pulse.NavigationFailureType.aborted)) {
+  // guard вернул false
+}
+
+router.go(-1);
+router.back();
+router.forward();
+router.stop(); // отписаться от popstate/hashchange
+```
+
+`router.getRoutes()`, `router.hasRoute(name)`, `router.addRoute(route)` / `router.addRoute(parentName, route)` и `router.removeRoute(name | record)` позволяют менять таблицу маршрутов во время работы. `addRoute`/`removeRoute` возвращают функцию очистки/boolean.
+
+---
+
+## Доступность (a11y)
+
+Модуль `Pulse.a11y` не зависит от роутера, но роутер использует его для фокуса и анонсов навигации.
+
+### Фокус и focus trap
+
+```js
+const trap = Pulse.a11y.createFocusTrap(dialog, {
+  initialFocus: '[data-autofocus]', // селектор или элемент
+  returnFocus: true,                // вернуть фокус туда, откуда открыли
+  escapeDeactivates: true,
+  onEscape(event, deactivate) {
+    event.preventDefault();
+    closeDialog();
+    deactivate('escape');
+  }
+});
+
+// Позже:
+trap.deactivate(); // снять обработчики и вернуть фокус
+trap.activate();   // включить снова
+```
+
+- `Pulse.a11y.getFocusable(container)` учитывает `disabled`, `hidden`, `aria-hidden="true"`, `inert`, `tabindex`, ссылки без `href`, `input[type=hidden]`; положительный `tabindex` сортируется вперёд.
+- `focusElement(target, { scroll, behavior, tabindex })` добавляет `tabindex="-1"`, если элемент не фокусируем, и снимает его после `blur`.
+- `focusFirst(container)`, `saveFocus()`, `restoreFocus(target)`.
+- `Pulse.a11y.hideOthers(element)` помечает соседние ветки `aria-hidden="true"`/`inert` и возвращает функцию восстановления.
+- `Pulse.a11y.lockScroll()` блокирует прокрутку `body` и возвращает `unlock()`; вложенные вызовы учитываются счётчиком.
+
+### Модальные окна
+
+```js
+const modal = Pulse.a11y.createModal('#settings', {
+  labelledBy: 'settings-title',
+  describedBy: 'settings-description',
+  initialFocus: '[data-autofocus]',
+  closeOnBackdrop: true,
+  closeOnEscape: true,
+  hideBackground: true,
+  lockScroll: true,
+  restoreFocus: true,
+  onOpen(controller) { /* ... */ },
+  onClose(reason) { /* reason: 'escape' | 'backdrop' | ... */ }
+});
+
+modal.close();
+modal.open();
+modal.toggle();
+```
+
+`createModal` выставляет `role="dialog"`, `aria-modal="true"`, `aria-labelledby`/`aria-describedby`, убирает `hidden` при открытии, скрывает фон, блокирует скролл и запирает фокус. После закрытия восстанавливаются исходные атрибуты, `hidden` и фокус. `Pulse.a11y.modal` — алиас `createModal`.
+
+### Анонсы для скринридеров
+
+```js
+Pulse.a11y.announce('Задача сохранена');
+Pulse.a11y.announce('Ошибка сети', { politeness: 'assertive' });
+Pulse.a11y.announce('Загрузка…', { timeout: 0 }); // не очищать автоматически
+Pulse.a11y.clearAnnouncements();
+```
+
+Первый вызов создаёт скрытый регион `role="status"`/`role="alert"` с `aria-live` и `aria-atomic="true"` в `document.body`. Повторный одинаковый текст перезаписывается с небольшой задержкой, чтобы скринридер озвучил его снова. По умолчанию текст очищается через 7 секунд; `timeout: 0` оставляет его до следующего анонса.
+
+### `prefers-reduced-motion`
+
+```js
+if (Pulse.a11y.prefersReducedMotion()) {
+  // без анимаций
+}
+
+const off = Pulse.a11y.onReducedMotionChange(reduced => {
+  root.classList.toggle('no-motion', reduced);
+}, { immediate: true });
+off();
+
+Pulse.a11y.motionSafe(
+  () => element.animate(frames, { duration: 300 }),
+  () => element.classList.add('is-visible')
+);
+```
+
+`motionSafe(fn, fallback)` вызывает `fallback` при включённом reduced motion; без fallback возвращает `undefined`.
+
+### Доступные паттерны
+
+**`data-if`.** Не удаляйте элемент, на котором сейчас фокус. Держите триггер в DOM и управляйте `aria-expanded`/`aria-controls`; для важных изменений отправляйте `Pulse.a11y.announce(...)`. Раскрывающийся блок лучше делать `role="region"` с заголовком и `aria-labelledby`, а не просто `<div>`.
+
+```html
+<button data-click="toggle" data-attr-aria-expanded="open" aria-controls="details">Подробнее</button>
+<div id="details" data-if="open" role="region" aria-label="Подробности">…</div>
+```
+
+Если `data-if` удаляет узел с фокусом (например, закрывается меню), перед удалением сохраните фокус через `saveFocus()` или переместите его на логичный элемент (`focusFirst`, `focusElement`). При частых переключениях предпочитайте `data-show`, чтобы не терять фокус и состояние полей.
+
+**`data-for`.** Всегда задавайте стабильный `data-key`. Используйте семантические `<ul>/<ol>` и `role="list"` при необходимости. Кнопки внутри элемента подписывайте именем элемента, а не только «Удалить»: `aria-label="'Удалить ' + item.title"` (через `data-attr-aria-label`). Если удаляете элемент, на котором был фокус, переведите фокус на следующий элемент или на контейнер списка и анонсируйте изменение количества.
+
+```html
+<ul>
+  <li data-for="item in items" data-key="item.id">
+    <span>${item.title}</span>
+    <button data-click="remove:item" data-attr-aria-label="removeLabel:item">✕</button>
+  </li>
+</ul>
+<p role="status" aria-live="polite">${items.length} задач</p>
+```
+
+**Роутер.** Добавьте skip-link к `<main id="main">`, держите один `h1` на страницу и помечайте его `data-route-focus` (или задайте `meta.focus`). Роутер сам обновит title и анонсирует переход. Не фокусируйте весь корень приложения и не сбрасывайте фокус на `body`; для модальных переходов используйте focus trap. Ссылки навигации получают `aria-current="page"` автоматически. Для lazy-маршрутов можно показывать `aria-busy="true"` на контейнере и анонсировать загрузку через `router.beforeEach`/`afterEach`.
+
+---
+
+## Стили компонентов
+
+### `$style` и scoped CSS
+
+```js
+Pulse.component({
+  $name: 'x-card',
+  $style: `
+    .card { padding: 1rem; border-radius: var(--radius-box, 8px); }
+    .card > h2 { margin: 0 0 .5rem; }
+    .card::before { content: ""; }
+    :global(.app-shell) .card { border: 1px solid currentColor; }
+  `,
+  $html: '<section class="card"><h2><slot name="title"></slot></h2><slot></slot></section>'
+});
+```
+
+Все элементы шаблона получают атрибут `data-pulse-scope-<id>`, а селекторы компилируются в `.card[data-pulse-scope-<id>]`. Слот-контент родителя не получает scope дочернего компонента. Статические стили вставляются один раз на компонент и переиспользуются всеми экземплярами; `$style`-функция пересчитывается реактивно.
+
+Формы `$style`:
+
+```js
+$style: '.card { color: red }',
+$style: ['.card { color: red }', { '.card:hover': { color: 'blue' } }],
+$style() { return { '.card': { color: this.$props.color } }; },
+$globalStyle: 'body { margin: 0 }', // без scope
+$styleScoped: '...',                // явный scoped-алиас
+$styleGlobal: '...',                // явный global-алиас
+$styles: {
+  scoped: '.card { /* ... */ }',
+  global: 'body { /* ... */ }',
+  media: '(min-width: 600px)',
+  supports: '(display: grid)',
+  layer: 'components',
+  nonce: '...'
+}
+```
+
+`$styles` без `scoped`/`global` используется только как объект настроек (`media`, `supports`, `layer`, `nonce`) для `$style`. `:global(...)` оставляет селектор глобальным, но остальные селекторы в том же правиле продолжают скоупиться. CSS-объекты поддерживают camelCase (`fontSize`) и at-rules (`@media`, `@supports`, `@layer`); вложенные правила рекурсивно скоупируются.
+
+### Прямое управление CSS
+
+```js
+const record = Pulse.styles.inject('.badge { color: red }', {
+  id: 'badge',
+  scope: 'badge-scope',       // добавит [data-pulse-scope-badge-scope]
+  media: '(min-width: 600px)',
+  layer: 'components',
+  nonce: window.__CSP_NONCE
+});
+
+record.update('.badge { color: blue }');
+record.remove();
+Pulse.styles.remove('badge');
+Pulse.styles.clear();
+
+Pulse.styles.css({ color: 'red', fontSize: '12px' });
+Pulse.styles.scopeCss('h1 { color: red }', 'data-pulse-scope-1');
+Pulse.styles.scope('.card { color: red }', 1);
+
+Pulse.styles.href('/assets/print.css', { media: 'print' });
+```
+
+`Pulse.styles.list()` возвращает записи, `Pulse.styles.get(id)` — одну запись, `Pulse.styles.sheets` — Map. При CSP с `style-src` задайте nonce один раз:
+
+```js
+Pulse.styles.setNonce(document.querySelector('meta[name="csp-nonce"]').content);
+```
+
+### Pulsar: utility-классы
+
+`pulsar.js` лежит рядом с `pulse.js` и работает как обычный UMD-скрипт или CJS-модуль. Глобальное имя — `Pulsar`, в Pulse — `Pulse.pulsar`.
+
+```html
+<script src="pulse.js"></script>
+<script src="pulsar.js"></script>
+<!-- pulsar сам вызовет Pulse.styles.use(...) -->
+```
+
+```js
+const Pulsar = require('./pulsar.js');
+Pulse.styles.use(Pulsar);
+
+// включить автоматическую генерацию CSS для классов в разметке
+const watcher = Pulse.styles.enableUtilities(); // MutationObserver + первичный scan
+// watcher.scan();
+// watcher.stop();
+```
+
+```html
+<div class="p-4 bg-$primary rounded-$radius-box text-$primary-content">…</div>
+```
+
+Правила Pulsar используют `$`-переменные: `p-4` → `padding: 4rem`, `bg-$primary` → `background-color: var(--primary)`, `rounded-$radius-box` → `border-radius: var(--radius-box)`. `enableUtilities()` не переписывает классы, а добавляет `<style>`-правила для распознанных utility-токенов. Сканирование можно ограничить контейнером и отключить observer:
+
+```js
+const watcher = Pulse.styles.enableUtilities({ root: panel, observe: false });
+```
+
+Ручные helpers:
+
+```js
+Pulse.styles.apply('p-4 bg-$primary');        // "padding: 4rem; background-color: var(--primary)"
+Pulse.styles.utilityCss('p-4');               // без обёртки
+const cls = Pulse.styles.utilityClass('p-4'); // класс + инжект CSS
+Pulse.styles.utility('p-4');                  // алиас utilityClass
+```
+
+Внутри `$style` можно переиспользовать Pulsar без отдельного CSS-файла:
+
+```js
+Pulse.component({
+  $name: 'x-pulsar-card',
+  $style() {
+    return '.pulsar-card { ' + Pulse.styles.apply('p-4 bg-$primary rounded-$radius-box') + ' }';
+  },
+  $html: '<div class="pulsar-card"><slot></slot></div>'
+});
+```
+
+`styles.use(plugin)` принимает любой объект с методами `apply`/`css` и опционально `{ utilities: true }`. `Pulse.pulsar` — текущая подключённая библиотека.
+
+### Pulsar: свои `vars` и `rules`
+
+Pulsar поставляется с готовыми картами `Pulsar.defaults.vars` и `Pulsar.defaults.rules`; активные карты доступны как `Pulsar.vars` и `Pulsar.rules`. Их можно расширять, заменять или использовать в изолированном инстансе. `defaults` возвращает копии, поэтому их можно безопасно изменять и передавать в `create()`.
+
+```js
+// 1. Расширить глобальный инстанс
+Pulse.pulsar.configure({
+  vars: {
+    '$brand': 'var(--brand)',
+    '$brand-content': 'var(--brand-content)'
+  },
+  rules: {
+    'bg-$': [['background-color', '$']],
+    'brand-$': { color: 'var(--brand-$)' },
+    'shadow-$': [['box-shadow', '0 0 $px var(--brand)']]
+  }
+});
+
+Pulse.styles.apply('p-4 bg-$brand brand-2');
+```
+
+- `vars` — карта `{ '$name': 'css-value' }`. Переменные заменяются в строке классов до сопоставления правил; более длинные имена имеют приоритет.
+- `rules` — карта `{ 'pattern': declarations }`. Поддерживаются:
+  - массив пар: `'p-$': [['padding', '$rem']]`;
+  - одна пара: `'tag': ['color', 'red']`;
+  - объект: `'brand-$': { color: 'var(--brand-$)' }`;
+  - функция в значении: `'shadow-$': [['box-shadow', (value) => '0 0 ' + value + 'px var(--brand)']]`.
+- В шаблоне значения `$` заменяется на динамическую часть класса; `$rem`, `$px` и т.п. добавляют единицу, если у значения ещё нет единицы или `var(...)`.
+- Шаблон ключа может содержать не более одного `$`.
+- Более специфичный шаблон выигрывает: `gap-x-4` даёт `column-gap: 4rem`, а не `gap: x-4rem`.
+
+```js
+// 2. Изолированный инстанс: не меняет глобальный
+const appPulsar = Pulse.pulsar.create({
+  vars: { '$ink': 'var(--ink)' },
+  rules: { 'ink-$': [['color', '$']] }
+});
+appPulsar.apply('p-4 ink-$ink');
+
+// 3. Полностью свой набор без готовых правил
+const tiny = Pulse.pulsar.create({
+  extend: false,
+  vars: { '$ink': 'var(--ink)' },
+  rules: { 'ink-$': [['color', '$']] }
+});
+
+// 4. Взять готовые карты из пакета
+const defaults = Pulse.pulsar.defaults;
+const withDefaults = Pulse.pulsar.create({
+  extend: false,
+  vars: defaults.vars,
+  rules: defaults.rules
+});
+
+// 5. Разовые vars/rules без изменения инстанса
+Pulse.pulsar.apply('tag', {
+  braces: false,
+  extend: false,
+  rules: { 'tag': [['color', 'red']] }
+});
+
+// То же через styles.apply(): braces по умолчанию выключены
+Pulse.styles.apply('tag', {
+  extend: false,
+  rules: { 'tag': [['color', 'red']] }
+});
+
+// 6. Сброс глобального инстанса к готовым правилам пакета
+Pulse.pulsar.reset();
+```
+
+`configure()` дополняет текущие карты, `replace: true` очищает их перед добавлением, `reset()` возвращает готовые карты пакета, `setVars()`/`setRules()` заменяют карту целиком. Прямая мутация также работает и сбрасывает внутренний кэш:
+
+```js
+Pulse.pulsar.vars['$brand'] = 'var(--brand)';
+Pulse.pulsar.rules['brand-$'] = [['color', 'var(--brand-$)']];
+```
+
+Через `Pulse.styles.use()` можно сразу передать настройки:
+
+```js
+Pulse.styles.use(Pulse.pulsar, {
+  vars: { '$brand': 'var(--brand)' },
+  rules: { 'brand-$': [['color', 'var(--brand-$)']] },
+  utilities: true
+});
+```
+
+`Pulse.styles.use(customPulsar)` переключает библиотеку на изолированный инстанс.
+
+### Tailwind и другие CSS-библиотеки
+
+Tailwind работает как обычно: подключите собранный CSS через `<link>` или `Pulse.styles.href(...)`, а utility-классы оставьте в разметке. Pulse не переписывает атрибут `class`, поэтому `flex`, `items-center`, `md:grid-cols-2` и arbitrary-значения применяются браузером.
+
+```html
+<link rel="stylesheet" href="/assets/tailwind.css">
+<!-- или -->
+<script>
+  Pulse.styles.href('/assets/tailwind.css', { id: 'tailwind' });
+</script>
+```
+
+```js
+Pulse.component({
+  $name: 'x-toolbar',
+  $style: '.toolbar { display: flex; gap: .5rem; }', // scoped-дополнение
+  $html: '<div class="toolbar flex items-center gap-2"><slot></slot></div>'
+});
+```
+
+Pulse не выполняет JIT-генерацию Tailwind: классы должны быть собраны Tailwind CLI/PostCSS на этапе сборки. Для компонентных CSS-файлов используйте обычный импорт в сборщике или `Pulse.styles.href()`. Scoped-стили и глобальные utility-классы не конфликтуют: scope добавляет атрибут только к селекторам из `$style`, а классы Tailwind остаются глобальными.
+
+Для сторонних библиотек, которые генерируют CSS из классов (например, собственный аналог Pulsar), достаточно адаптера:
+
+```js
+Pulse.styles.use({
+  apply(classes) { return myCssGenerator(classes); }, // строка деклараций
+  css(object) { return objectToCss(object); }
+});
+```
+
+---
+
 ## Ошибки и безопасность
 
 ### `<pulse-error-boundary>`
@@ -1142,6 +1737,7 @@ scope.stop(); // останавливает всё внутри
     });
 
     Pulse.register('store', store);
+    Pulse.mount(document.body);
   </script>
 </body>
 </html>
@@ -1251,7 +1847,8 @@ Pulse.config.strict = true;
 - Цель `data-model` — путь из ≥ 2 сегментов.
 - Пропсы однонаправленные и readonly; компонент не видит скоуп родителя (кроме слотов).
 - `$html` и `data-html` вставляют HTML как есть — только доверенный контент или `sanitizeHTML`.
-- Нет SSR/гидрации, встроенных transition/teleport/роутера.
+- Нет SSR/гидрации и встроенных transition/teleport. Роутер поддерживает memory-history, но серверный рендер компонентов не выполняется.
+- CSS компонентов вставляется в `<head>`; при строгом CSP задайте nonce через `Pulse.styles.setNonce()`.
 - Обёртка компонента использует `display: contents`.
 
 ---
@@ -1289,6 +1886,43 @@ Pulse.watchEffect(fn)                 // → stop()
 Pulse.effectScope()                   // → { run, stop, on }
 Pulse.onScopeDispose(fn)              // cleanup текущего scope
 
+// Маршрутизация
+Pulse.createRouter(options)           // → router
+Pulse.createWebHistory(base?)
+Pulse.createWebHashHistory(base?)
+Pulse.createMemoryHistory(initial?)
+Pulse.useRouter(app, router)          // app.use(router)
+Pulse.isNavigationFailure(result, type?)
+Pulse.NavigationFailureType            // aborted, cancelled, duplicated, redirected, error
+router.push/replace/resolve/href/isActive/back/forward/go
+router.beforeEach/afterEach/onError   // beforeEnter — в конфиге маршрута
+router.currentRoute, router.getRoutes(), router.addRoute(), router.removeRoute()
+
+// Доступность
+Pulse.a11y.getFocusable(container)
+Pulse.a11y.focusElement(target, opts?) // focusFirst, saveFocus, restoreFocus
+Pulse.a11y.createFocusTrap(container, opts?)
+Pulse.a11y.announce(text, opts?)       // clearAnnouncements()
+Pulse.a11y.createModal(target, opts?)  // modal
+Pulse.a11y.hideOthers(el), lockScroll()
+Pulse.a11y.prefersReducedMotion()
+Pulse.a11y.onReducedMotionChange(fn, opts?)
+Pulse.a11y.motionSafe(fn, fallback?)
+
+// Стили
+Pulse.styles.inject(css, opts?)        // remove, clear, get, list
+Pulse.styles.css(object), scopeCss(css, attr), scope(css, id)
+Pulse.styles.href(url, opts?)
+Pulse.styles.use(plugin, opts?)        // Pulsar и аналоги
+Pulse.styles.apply(utilities, opts?)   // CSS-декларации; разовые vars/rules
+Pulse.styles.utilityClass(utilities)   // класс + инжект
+Pulse.styles.enableUtilities(opts?)    // scan + MutationObserver
+Pulse.styles.setNonce(nonce)
+Pulse.pulsar                           // подключённая Pulsar-библиотека
+Pulse.pulsar.configure({ vars, rules })// расширить vars/rules
+Pulse.pulsar.create({ extend: false }) // изолированный инстанс
+Pulse.pulsar.defaults                  // готовые vars/rules пакета
+
 // Имена и настройки
 Pulse.register(name, value)
 Pulse.registerGlobals({ a, b })
@@ -1299,7 +1933,7 @@ Pulse.config                          // errorHandler, strict, windowGlobals,
 Pulse.version
 ```
 
-**Служебные ключи определения:** `$name`, `$props`, `$html`, `$value`, `$computed`, `$watch`, `$init`, `$mounted`, `$beforeUnmount`, `$unmounted`, `$provide`, `$inject`, `$emits`, `$errorCaptured`, `$shouldUpdate`.
+**Служебные ключи определения:** `$name`, `$props`, `$html`, `$value`, `$computed`, `$watch`, `$init`, `$mounted`, `$beforeUnmount`, `$unmounted`, `$provide`, `$inject`, `$emits`, `$errorCaptured`, `$shouldUpdate`, `$style`, `$styleScoped`, `$globalStyle`, `$styleGlobal`, `$styles`, `$styleKey`.
 
-**Доступны в шаблонах:** `$props`, `$value`, `$index`, `$event`, `$refs`, `$el`, `$emit`, а также `$error`, `$errorInfo`, `$errorStack`, `$reset` внутри fallback-слота.
+**Доступны в шаблонах:** `$props`, `$value`, `$index`, `$event`, `$refs`, `$el`, `$emit`, `$route`, `$router`, `$params`, `$query`, а также `$error`, `$errorInfo`, `$errorStack`, `$reset` внутри fallback-слота.
 

@@ -1,5 +1,5 @@
 /*!
- * Pulse 1.0.0 — компактная реактивная UI-библиотека без зависимостей.
+ * Pulse 1.1.0 — компактная реактивная UI-библиотека без зависимостей.
  * =====================================================================
  *
  * ВОЗМОЖНОСТИ
@@ -1977,6 +1977,9 @@
         if (tag === 'pulse-error-boundary') return mountErrorBoundary(node, scope, bag, opts);
         const app = opts.app || defaultApp;
         if (app && app.components.has(tag)) return mountComponent(node, scope, bag, opts);
+        if (app && app.views && app.views.has(tag)) {
+            return app.views.get(tag)(node, scope, bag, opts);
+        }
         return mountElement(node, scope, bag, opts);
     }
 
@@ -2565,10 +2568,13 @@
 
     /* ---------- Компоненты ---------- */
     let componentUid = 0;
+    let styleUid = 0;
     const COMPONENT_RESERVED = new Set([
         '$name', '$props', '$html', '$value', '$computed', '$init', '$watch',
         '$mounted', '$beforeUnmount', '$unmounted', '$provide', '$inject',
-        '$refs', '$emit', '$el', '$emits', '$errorCaptured', '$shouldUpdate'
+        '$refs', '$emit', '$el', '$emits', '$errorCaptured', '$shouldUpdate',
+        '$style', '$styles', '$globalStyle', '$styleScoped', '$styleGlobal',
+        '$styleKey'
     ]);
 
     function normalizeProps(src) {
@@ -2935,10 +2941,17 @@
             const propName = rawName.split('.')[0].replace(/-([a-z])/g, (_, l) => l.toUpperCase());
             if (!(propName in propDescs)) continue;
             providedProps.add(propName);
-            const spec = parseSpec(attribute.value);
+            let spec = parseSpec(attribute.value);
             if (!spec) {
-                reportError('неверный пропс: ' + attribute.name + ' = ' + attribute.value, 'props', instance);
-                continue;
+                if (attribute.value === '') {
+                    spec = { kind: 'literal', value: true };
+                } else if (!/[{}]/.test(attribute.value)) {
+                    // Статическое строковое значение: data-to="/users".
+                    spec = { kind: 'literal', value: attribute.value };
+                } else {
+                    reportError('неверный пропс: ' + attribute.name + ' = ' + attribute.value, 'props', instance);
+                    continue;
+                }
             }
             propBindings.push({ name: propName, spec });
         }
@@ -3000,8 +3013,11 @@
 
         if (options.collect) options.collect.push(instance);
 
+        const componentStyle = applyComponentStyles(instance, entry, bag);
+
         if (entry.template) {
             const clone = entry.template.cloneNode(true);
+            if (componentStyle && componentStyle.attr) markComponentScope(clone, componentStyle.attr);
             const mounted = withOwner(instance, () => mountNodes(clone.childNodes, scope, bag, {
                 app,
                 component: instance,
@@ -3068,6 +3084,7 @@
             id: ++appUid,
             config: pickConfig(options),
             components: new Map(),
+            views: new Map(),
             globals: new Map(),
             provides: Object.create(null),
             refs: Object.create(null),
@@ -3091,6 +3108,12 @@
         };
         app.registerGlobals = function (map) {
             for (const key in map) app.globals.set(key, map[key]);
+            return app;
+        };
+        app.view = function (name, handler) {
+            const tag = String(name).toLowerCase();
+            if (typeof handler === 'function') app.views.set(tag, handler);
+            else app.views.delete(tag);
             return app;
         };
         app.provide = function (key, value) {
@@ -3230,6 +3253,2465 @@
         return unmountApp(defaultApplication(), target);
     }
 
+    /* =====================================================================
+       СТИЛИ
+       =====================================================================
+       - styles.inject()/styles.css() — управление CSS-листами;
+       - $style/$styles компонента — scoped CSS (атрибут data-pulse-scope-*);
+       - styles.use(Pulsar) — utility-движок (pulsar.js);
+       - enableUtilities() — автогенерация CSS для utility-классов;
+       - href()/layer()/media — подключение Tailwind и других CSS-библиотек.
+       ===================================================================== */
+    const styles = (function () {
+        const registry = new Map();
+        const processedUtilities = new Set();
+        let library = null;
+        let utilityWatcher = null;
+        let injectedCounter = 0;
+        let defaultNonce = null;
+
+        function globalObject() {
+            if (typeof globalThis !== 'undefined') return globalThis;
+            if (typeof window !== 'undefined') return window;
+            if (typeof self !== 'undefined') return self;
+            return null;
+        }
+        function nowId(prefix) {
+            return (prefix || 'pulse-style') + '-' + (++injectedCounter);
+        }
+        function hashString(input) {
+            let hash = 5381;
+            const text = String(input);
+            for (let i = 0; i < text.length; i++) hash = ((hash << 5) + hash) ^ text.charCodeAt(i);
+            return (hash >>> 0).toString(36);
+        }
+        function headNode() {
+            if (typeof document === 'undefined') return null;
+            if (document.head) return document.head;
+            if (document.__pulseHead) return document.__pulseHead;
+            if (typeof document.createElement !== 'function') return document.body || null;
+            const head = document.createElement('head');
+            if (document.documentElement && typeof document.documentElement.appendChild === 'function') {
+                document.documentElement.appendChild(head);
+            }
+            try { document.__pulseHead = head; } catch (_) { /* ignore */ }
+            return head;
+        }
+        function escapeSelector(name) {
+            if (typeof CSS !== 'undefined' && CSS && typeof CSS.escape === 'function') {
+                try { return CSS.escape(name); } catch (_) { /* ignore */ }
+            }
+            return String(name).replace(/([^\w-])/g, '\\$1');
+        }
+
+        /* ---------- CSS-объекты ---------- */
+        function isCssProperty(key) {
+            const name = String(key);
+            return name.startsWith('--') || /^[a-z][a-zA-Z0-9-]*$/.test(name);
+        }
+        function cssPropertyName(key) {
+            const name = String(key);
+            if (name.startsWith('--')) return name;
+            return name.replace(/[A-Z]/g, letter => '-' + letter.toLowerCase());
+        }
+        function cssText(value) {
+            if (value == null || value === false) return '';
+            if (typeof value === 'string') return value;
+            if (typeof value === 'number') return String(value);
+            if (Array.isArray(value)) return value.map(cssText).filter(Boolean).join('\n');
+            if (typeof value !== 'object') return String(value);
+            let output = '';
+            let declarations = '';
+            for (const key in value) {
+                const item = value[key];
+                if (key.startsWith('@')) {
+                    if (item && typeof item === 'object') output += key + ' {' + cssText(item) + '}';
+                    else output += key + ' ' + String(item) + ';';
+                    continue;
+                }
+                if (item && typeof item === 'object') {
+                    output += key + ' {' + cssText(item) + '}';
+                } else if (isCssProperty(key)) {
+                    declarations += cssPropertyName(key) + ': ' + String(item) + ';';
+                } else {
+                    output += key + ' {' + String(item == null ? '' : item) + '}';
+                }
+            }
+            return output + declarations;
+        }
+
+        /* ---------- Парсер CSS для scoped-стилей ---------- */
+        function findClosing(text, open, opener, closer) {
+            let depth = 0;
+            let quote = null;
+            for (let i = open; i < text.length; i++) {
+                const ch = text[i];
+                if (quote) {
+                    if (ch === '\\') i++;
+                    else if (ch === quote) quote = null;
+                    continue;
+                }
+                if (ch === '"' || ch === "'") { quote = ch; continue; }
+                if (ch === '/' && text[i + 1] === '*') {
+                    const end = text.indexOf('*/', i + 2);
+                    if (end < 0) return text.length - 1;
+                    i = end + 1;
+                    continue;
+                }
+                if (ch === opener) depth++;
+                else if (ch === closer) {
+                    depth--;
+                    if (depth === 0) return i;
+                }
+            }
+            return text.length - 1;
+        }
+        function splitTopLevel(text, separator) {
+            const parts = [];
+            let start = 0;
+            let depth = 0;
+            let quote = null;
+            for (let i = 0; i < text.length; i++) {
+                const ch = text[i];
+                if (quote) {
+                    if (ch === '\\') i++;
+                    else if (ch === quote) quote = null;
+                    continue;
+                }
+                if (ch === '"' || ch === "'") { quote = ch; continue; }
+                if (ch === '(' || ch === '[' || ch === '{') depth++;
+                else if (ch === ')' || ch === ']' || ch === '}') depth--;
+                else if (ch === separator && depth === 0) {
+                    parts.push(text.slice(start, i));
+                    start = i + 1;
+                }
+            }
+            parts.push(text.slice(start));
+            return parts;
+        }
+        function scopeSelector(selector, attr) {
+            let value = String(selector).trim();
+            if (!value) return value;
+            if (value.startsWith('@')) return value;
+            const globalMatch = value.match(/^:global\((.*)\)$/s);
+            if (globalMatch) return globalMatch[1].trim();
+            if (value.includes(':global(')) {
+                value = value.replace(/:global\((.*?)\)/g, '$1');
+            }
+            if (!attr || value.includes('[' + attr + ']')) return value;
+            let depth = 0;
+            let quote = null;
+            let compoundStart = 0;
+            for (let i = 0; i < value.length; i++) {
+                const ch = value[i];
+                if (quote) {
+                    if (ch === '\\') i++;
+                    else if (ch === quote) quote = null;
+                    continue;
+                }
+                if (ch === '"' || ch === "'") { quote = ch; continue; }
+                if (ch === '(' || ch === '[') depth++;
+                else if (ch === ')' || ch === ']') depth--;
+                else if (depth === 0 && (ch === ' ' || ch === '>' || ch === '+' || ch === '~')) {
+                    compoundStart = i + 1;
+                }
+            }
+            const prefix = value.slice(0, compoundStart);
+            let compound = value.slice(compoundStart);
+            let pseudo = -1;
+            depth = 0;
+            quote = null;
+            for (let i = 0; i < compound.length; i++) {
+                const ch = compound[i];
+                if (quote) {
+                    if (ch === '\\') i++;
+                    else if (ch === quote) quote = null;
+                    continue;
+                }
+                if (ch === '"' || ch === "'") { quote = ch; continue; }
+                if (ch === '(' || ch === '[') depth++;
+                else if (ch === ')' || ch === ']') depth--;
+                else if (depth === 0 && ch === ':' && compound[i + 1] === ':') { pseudo = i; break; }
+            }
+            const elementPseudo = /:(?:before|after|first-line|first-letter|selection|placeholder|marker|backdrop|file-selector-button)\b/i.exec(compound);
+            if (pseudo < 0 && elementPseudo) pseudo = elementPseudo.index;
+            if (pseudo >= 0) compound = compound.slice(0, pseudo) + '[' + attr + ']' + compound.slice(pseudo);
+            else compound += '[' + attr + ']';
+            return (prefix + compound).trim();
+        }
+        function scopeCss(input, attr) {
+            const text = String(input || '');
+            let output = '';
+            let i = 0;
+            while (i < text.length) {
+                const start = i;
+                while (i < text.length && /\s/.test(text[i])) i++;
+                if (i >= text.length) { output += text.slice(start); break; }
+                output += text.slice(start, i);
+                if (text[i] === '/' && text[i + 1] === '*') {
+                    const end = text.indexOf('*/', i + 2);
+                    if (end < 0) { output += text.slice(i); break; }
+                    output += text.slice(i, end + 2);
+                    i = end + 2;
+                    continue;
+                }
+                if (text[i] === '@') {
+                    let brace = -1;
+                    let semicolon = -1;
+                    let depth = 0;
+                    let quote = null;
+                    for (let j = i; j < text.length; j++) {
+                        const ch = text[j];
+                        if (quote) {
+                            if (ch === '\\') j++;
+                            else if (ch === quote) quote = null;
+                            continue;
+                        }
+                        if (ch === '"' || ch === "'") { quote = ch; continue; }
+                        if (ch === '(') depth++;
+                        else if (ch === ')') depth--;
+                        else if (depth === 0 && ch === '{') { brace = j; break; }
+                        else if (depth === 0 && ch === ';') { semicolon = j; break; }
+                    }
+                    if (semicolon >= 0 && (brace < 0 || semicolon < brace)) {
+                        output += text.slice(i, semicolon + 1);
+                        i = semicolon + 1;
+                        continue;
+                    }
+                    if (brace < 0) { output += text.slice(i); break; }
+                    const close = findClosing(text, brace, '{', '}');
+                    const prelude = text.slice(i, brace).trim();
+                    const inner = text.slice(brace + 1, close);
+                    const name = (/^@([\w-]+)/.exec(prelude) || [])[1] || '';
+                    const recursive = /^(media|supports|layer|container|document|starting-style|scope)$/i.test(name);
+                    output += prelude + '{' + (recursive ? scopeCss(inner, attr) : inner) + '}';
+                    i = close + 1;
+                    continue;
+                }
+                let brace = -1;
+                let depth = 0;
+                let quote = null;
+                for (let j = i; j < text.length; j++) {
+                    const ch = text[j];
+                    if (quote) {
+                        if (ch === '\\') j++;
+                        else if (ch === quote) quote = null;
+                        continue;
+                    }
+                    if (ch === '"' || ch === "'") { quote = ch; continue; }
+                    if (ch === '(' || ch === '[') depth++;
+                    else if (ch === ')' || ch === ']') depth--;
+                    else if (depth === 0 && ch === '{') { brace = j; break; }
+                    else if (depth === 0 && ch === ';') break;
+                }
+                if (brace < 0) { output += text.slice(i); break; }
+                const close = findClosing(text, brace, '{', '}');
+                const selector = text.slice(i, brace).trim();
+                const body = text.slice(brace + 1, close);
+                const scoped = splitTopLevel(selector, ',').map(part => scopeSelector(part, attr)).join(', ');
+                output += scoped + '{' + body + '}';
+                i = close + 1;
+            }
+            return output;
+        }
+
+        /* ---------- Подключение CSS ---------- */
+        function inject(input, options) {
+            options = options || {};
+            if (typeof options === 'string') options = { id: options };
+            const scope = options.scope;
+            const format = function (rawCss) {
+                let css = rawCss;
+                if (scope) {
+                    const attr = typeof scope === 'string' ? scope : ('data-pulse-scope-' + scope);
+                    css = scopeCss(css, attr);
+                }
+                if (options.media) css = '@media ' + options.media + ' {' + css + '}';
+                if (options.supports) css = '@supports ' + options.supports + ' {' + css + '}';
+                if (options.layer) css = '@layer ' + options.layer + ' {' + css + '}';
+                return css;
+            };
+            const raw = cssText(input);
+            const css = format(raw);
+            const key = String(options.key || options.id || ('style-' + hashString(css)));
+            let record = registry.get(key);
+            if (record) {
+                if (options.nonce || defaultNonce) {
+                    if (record.element) record.element.setAttribute('nonce', options.nonce || defaultNonce);
+                }
+                if (record.css === css) return record;
+                record.raw = raw;
+                record.css = css;
+                if (record.element) record.element.textContent = css;
+                return record;
+            }
+            let element = null;
+            if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+                element = document.createElement('style');
+                element.setAttribute('data-pulse-style', key);
+                if (options.nonce || defaultNonce) element.setAttribute('nonce', options.nonce || defaultNonce);
+                element.textContent = css;
+                const target = options.container || headNode();
+                if (target && typeof target.appendChild === 'function') target.appendChild(element);
+            }
+            record = {
+                key,
+                id: key,
+                raw,
+                css,
+                element,
+                scope: scope || null,
+                update(next) {
+                    this.raw = cssText(next);
+                    this.css = format(this.raw);
+                    if (this.element) this.element.textContent = this.css;
+                    return this;
+                },
+                remove() { styles.remove(key); }
+            };
+            registry.set(key, record);
+            return record;
+        }
+        function remove(id) {
+            const key = id && id.key ? id.key : String(id);
+            const record = registry.get(key);
+            if (!record) return false;
+            if (record.element && record.element.parentNode) record.element.parentNode.removeChild(record.element);
+            registry.delete(key);
+            return true;
+        }
+        function clear() {
+            for (const key of [...registry.keys()]) remove(key);
+            processedUtilities.clear();
+            return styles;
+        }
+        function setNonce(value) {
+            defaultNonce = value == null || value === '' ? null : String(value);
+            for (const record of registry.values()) {
+                if (!record.element || typeof record.element.setAttribute !== 'function') continue;
+                if (defaultNonce) record.element.setAttribute('nonce', defaultNonce);
+                else record.element.removeAttribute('nonce');
+            }
+            return styles;
+        }
+        function href(url, options) {
+            options = options || {};
+            const key = String(options.key || options.id || ('href-' + url));
+            let record = registry.get(key);
+            if (record) return record;
+            let element = null;
+            if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+                element = document.createElement('link');
+                element.setAttribute('rel', 'stylesheet');
+                element.setAttribute('href', url);
+                element.setAttribute('data-pulse-style', key);
+                if (options.nonce || defaultNonce) element.setAttribute('nonce', options.nonce || defaultNonce);
+                if (options.media) element.setAttribute('media', options.media);
+                if (options.crossorigin) element.setAttribute('crossorigin', options.crossorigin);
+                const target = options.container || headNode();
+                if (target && typeof target.appendChild === 'function') target.appendChild(element);
+            }
+            record = {
+                key,
+                id: key,
+                href: url,
+                element,
+                remove() { styles.remove(key); }
+            };
+            registry.set(key, record);
+            return record;
+        }
+
+        /* ---------- Utility-библиотеки (Pulsar/Tailwind-подобные) ---------- */
+        function use(plugin, options) {
+            if (!plugin) return styles;
+            let api = plugin;
+            if (!api.apply && !api.css && api.default && (api.default.apply || api.default.css)) {
+                api = api.default;
+            }
+            if (api && (typeof api.apply === 'function' || typeof api.css === 'function')) {
+                library = api;
+            }
+            if (options && library && typeof library.configure === 'function' &&
+                (options.vars || options.rules || options.extend !== undefined || options.replace !== undefined)) {
+                library.configure({
+                    vars: options.vars,
+                    rules: options.rules,
+                    extend: options.extend,
+                    replace: options.replace
+                });
+            }
+            if (options && options.utilities) enableUtilities(options.utilities === true ? {} : options.utilities);
+            return styles;
+        }
+        function requireLibrary() {
+            if (library) return library;
+            const host = globalObject();
+            if (host && host.Pulsar) {
+                library = host.Pulsar;
+                return library;
+            }
+            if (typeof require === 'function') {
+                try { library = require('./pulsar.js'); } catch (_) { /* optional */ }
+            }
+            return library;
+        }
+        function apply(input, bracesOrOptions) {
+            const lib = requireLibrary();
+            if (!lib || typeof lib.apply !== 'function') {
+                warnOnce('styles:no-library',
+                    'styles.apply(): подключите pulsar.js или вызовите styles.use(library)');
+                return '';
+            }
+            if (bracesOrOptions && typeof bracesOrOptions === 'object') {
+                return lib.apply(input, Object.assign({}, bracesOrOptions, {
+                    braces: bracesOrOptions.braces === undefined ? false : bracesOrOptions.braces
+                }));
+            }
+            return lib.apply(input, bracesOrOptions === undefined ? false : bracesOrOptions);
+        }
+        function utilityCss(input) {
+            const text = apply(input, false);
+            return text ? text : '';
+        }
+        function utilityClass(input, options) {
+            options = options || {};
+            const declarations = utilityCss(input);
+            if (!declarations) return '';
+            const prefix = options.prefix || 'pulse-u-';
+            const className = typeof options.className === 'string'
+                ? options.className
+                : prefix + hashString(input);
+            inject('.' + escapeSelector(className) + ' {' + declarations + '}', {
+                key: options.key || ('utility:' + className),
+                layer: options.layer,
+                media: options.media,
+                container: options.container
+            });
+            return className;
+        }
+        function scan(root) {
+            if (!root || typeof root.querySelectorAll !== 'function') return 0;
+            if (!requireLibrary()) return 0;
+            const nodes = [];
+            if (root.nodeType === 1) nodes.push(root);
+            for (const element of root.querySelectorAll('*')) nodes.push(element);
+            let count = 0;
+            for (const element of nodes) {
+                const value = element.getAttribute && element.getAttribute('class');
+                if (!value) continue;
+                for (const token of value.split(/\s+/)) {
+                    if (!token || processedUtilities.has(token)) continue;
+                    const declarations = utilityCss(token);
+                    if (!declarations || declarations.indexOf(':') < 0) continue;
+                    inject('.' + escapeSelector(token) + ' {' + declarations + '}', {
+                        key: 'utility:' + token,
+                        id: 'utility:' + token
+                    });
+                    processedUtilities.add(token);
+                    count++;
+                }
+            }
+            return count;
+        }
+        function enableUtilities(options) {
+            options = options || {};
+            if (utilityWatcher) return utilityWatcher;
+            const root = options.root || (typeof document !== 'undefined' ? document.documentElement : null);
+            if (!root) return { stop() {}, scan() { return 0; } };
+            if (options.scan !== false) scan(root);
+            let observer = null;
+            if (options.observe !== false && typeof MutationObserver !== 'undefined') {
+                observer = new MutationObserver(mutations => {
+                    for (const mutation of mutations) {
+                        if (mutation.type === 'attributes') scan(mutation.target);
+                        else for (const node of mutation.addedNodes || []) scan(node);
+                    }
+                });
+                observer.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+            }
+            utilityWatcher = {
+                scan() { return scan(root); },
+                stop() {
+                    if (observer) observer.disconnect();
+                    if (utilityWatcher) utilityWatcher = null;
+                }
+            };
+            return utilityWatcher;
+        }
+
+        const api = {
+            get library() { return requireLibrary(); },
+            get sheets() { return registry; },
+            get nonce() { return defaultNonce; },
+            setNonce,
+            use,
+            inject,
+            remove,
+            clear,
+            get: id => registry.get(String(id)),
+            list: () => [...registry.values()],
+            css: cssText,
+            scopeCss,
+            scopeSelector,
+            scope(input, scopeValue) {
+                const attr = typeof scopeValue === 'string'
+                    ? (scopeValue.startsWith('data-') ? scopeValue : 'data-pulse-scope-' + scopeValue)
+                    : ('data-pulse-scope-' + scopeValue);
+                return scopeCss(cssText(input), attr);
+            },
+            href,
+            apply,
+            utilityCss,
+            utilityClass,
+            utility: utilityClass,
+            scan,
+            enableUtilities,
+            escapeSelector
+        };
+
+        /* Pulsar подключается автоматически, если он уже загружен или доступен require(). */
+        const initialLibrary = requireLibrary();
+        if (initialLibrary) library = initialLibrary;
+        return api;
+    })();
+
+    function cssText(value) {
+        return styles.css(value);
+    }
+
+    function styleSourceValue(value, proxy) {
+        try {
+            return typeof value === 'function' ? value.call(proxy, proxy) : value;
+        } catch (err) {
+            reportError(err, '$style', currentOwner || null);
+            return '';
+        }
+    }
+
+    function collectComponentStyleSources(def) {
+        const sources = [];
+        const push = (value, global) => {
+            if (value == null || value === false || value === '') return;
+            if (Array.isArray(value)) {
+                for (const item of value) push(item, global);
+                return;
+            }
+            sources.push({ value, global: !!global });
+        };
+        push(def.$style, false);
+        push(def.$styleScoped, false);
+        push(def.$globalStyle, true);
+        push(def.$styleGlobal, true);
+        if (def.$styles && typeof def.$styles === 'object'
+            && (Object.prototype.hasOwnProperty.call(def.$styles, 'scoped')
+                || Object.prototype.hasOwnProperty.call(def.$styles, 'global')
+                || Object.prototype.hasOwnProperty.call(def.$styles, 'media')
+                || Object.prototype.hasOwnProperty.call(def.$styles, 'layer'))) {
+            push(def.$styles.scoped, false);
+            push(def.$styles.global, true);
+        } else {
+            push(def.$styles, false);
+        }
+        return sources;
+    }
+
+    function markComponentScope(root, attr) {
+        if (!root || root.nodeType !== 1 && root.nodeType !== 11) return;
+        if (root.nodeType === 1) {
+            root.setAttribute(attr, '');
+            if (root.content && root.content.nodeType === 11) markComponentScope(root.content, attr);
+        }
+        for (const child of root.childNodes || []) markComponentScope(child, attr);
+    }
+
+    function applyComponentStyles(instance, entry, bag) {
+        const def = instance.def || {};
+        const sources = collectComponentStyleSources(def);
+        if (!sources.length) return null;
+        const dynamic = sources.some(source => typeof source.value === 'function');
+        if (!dynamic && entry.styleId) {
+            // Статические стили уже были вставлены для этого entry.
+            if (entry.styleApplied) return { attr: 'data-pulse-scope-' + entry.styleId };
+        }
+        if (!dynamic && !entry.styleId) entry.styleId = ++styleUid;
+        const scopeId = dynamic ? ++styleUid : entry.styleId;
+        const attr = 'data-pulse-scope-' + scopeId;
+        const keyBase = 'component:' + entry.tag + ':' + scopeId +
+            (def.$styleKey ? ':' + def.$styleKey : '');
+        const options = def.$styles && typeof def.$styles === 'object' ? def.$styles : {};
+        let records = [];
+        const render = () => {
+            for (const record of records) styles.remove(record.key);
+            records = [];
+            const scopedParts = [];
+            const globalParts = [];
+            for (const source of sources) {
+                const value = styleSourceValue(source.value, instance.proxy);
+                const text = cssText(value);
+                if (!text) continue;
+                if (source.global) globalParts.push(text);
+                else scopedParts.push(text);
+            }
+            if (scopedParts.length) {
+                const record = styles.inject(scopedParts.join('\n'), {
+                    key: dynamic ? keyBase + ':scoped:' + instance.instanceUid : keyBase + ':scoped',
+                    scope: scopeId,
+                    layer: options.layer,
+                    media: options.media,
+                    supports: options.supports,
+                    nonce: options.nonce,
+                    container: options.container
+                });
+                records.push(record);
+            }
+            if (globalParts.length) {
+                const record = styles.inject(globalParts.join('\n'), {
+                    key: dynamic ? keyBase + ':global:' + instance.instanceUid : keyBase + ':global',
+                    layer: options.layer,
+                    media: options.media,
+                    supports: options.supports,
+                    nonce: options.nonce,
+                    container: options.container
+                });
+                records.push(record);
+            }
+        };
+        instance.instanceUid = instance.instanceUid || (++styleUid);
+        if (dynamic) {
+            effect(render, bag, { owner: instance, label: '$style ' + (def.$name || entry.tag) });
+            bag.push(function () {
+                for (const record of records) styles.remove(record.key);
+                records = [];
+            });
+        } else {
+            render();
+            entry.styleApplied = true;
+        }
+        return { attr, scopeId };
+    }
+
+    /* =====================================================================
+       ДОСТУПНОСТЬ (a11y)
+       =====================================================================
+       focus trap/restore, aria-live-анонсер, modal-helpers,
+       prefers-reduced-motion. Роутер использует этот модуль для
+       управления фокусом и анонсов навигации.
+       ===================================================================== */
+    const a11y = (function () {
+        const FOCUSABLE_TAGS = new Set([
+            'a', 'area', 'button', 'input', 'select', 'textarea', 'iframe',
+            'object', 'embed', 'summary', 'audio', 'video'
+        ]);
+        const liveRegions = Object.create(null);
+        const liveTimers = Object.create(null);
+        let scrollLocks = 0;
+        let scrollState = null;
+
+        function doc() {
+            return typeof document !== 'undefined' ? document : null;
+        }
+        function activeElement() {
+            const d = doc();
+            return d ? d.activeElement : null;
+        }
+        function isVisible(element) {
+            if (!element || element.nodeType !== 1) return false;
+            if (element.hasAttribute('hidden')) return false;
+            if (element.getAttribute('aria-hidden') === 'true') return false;
+            const style = element.style || {};
+            if (style.display === 'none' || style.visibility === 'hidden') return false;
+            if (typeof element.getClientRects === 'function') {
+                try { if (element.getClientRects().length === 0) return false; } catch (_) { /* ignore */ }
+            }
+            return true;
+        }
+        function isDisabled(element) {
+            if (element.hasAttribute('disabled')) return true;
+            if (element.getAttribute('aria-disabled') === 'true') return true;
+            if (element.hasAttribute('inert')) return true;
+            return false;
+        }
+        function isElementFocusable(element) {
+            if (!element || element.nodeType !== 1) return false;
+            if (isDisabled(element) || !isVisible(element)) return false;
+            if (element.hasAttribute('tabindex')) {
+                const value = Number(element.getAttribute('tabindex'));
+                return !Number.isNaN(value) && value >= 0;
+            }
+            const tag = String(element.localName || element.tagName || '').toLowerCase();
+            if (!FOCUSABLE_TAGS.has(tag)) {
+                if (element.hasAttribute('contenteditable')) return true;
+                return false;
+            }
+            if (tag === 'a' || tag === 'area') return element.hasAttribute('href');
+            if (tag === 'input') return (element.getAttribute('type') || '').toLowerCase() !== 'hidden';
+            if (tag === 'summary') {
+                const parent = element.parentNode;
+                return !parent || String(parent.localName || '').toLowerCase() !== 'details'
+                    ? true
+                    : true;
+            }
+            return true;
+        }
+        function getFocusable(container, options) {
+            options = options || {};
+            const root = typeof container === 'string'
+                ? (doc() && doc().querySelector(container))
+                : container;
+            if (!root) return [];
+            const elements = [];
+            if (options.includeRoot && isElementFocusable(root)) elements.push(root);
+            if (typeof root.querySelectorAll === 'function') {
+                for (const element of root.querySelectorAll('*')) {
+                    if (isElementFocusable(element)) elements.push(element);
+                }
+            }
+            if (options.tabindexSort !== false) {
+                const indexed = [];
+                const rest = [];
+                for (const element of elements) {
+                    const raw = element.getAttribute('tabindex');
+                    if (raw != null && Number(raw) > 0) indexed.push({ element, index: Number(raw) });
+                    else rest.push(element);
+                }
+                indexed.sort((a, b) => a.index - b.index);
+                return indexed.map(item => item.element).concat(rest);
+            }
+            return elements;
+        }
+        function focusElement(target, options) {
+            options = options || {};
+            const d = doc();
+            let element = target;
+            if (typeof target === 'string') element = d && d.querySelector(target);
+            if (!element || element.nodeType !== 1) return false;
+            if (!isElementFocusable(element)) {
+                if (options.tabindex === false) return false;
+                if (!element.hasAttribute('tabindex')) {
+                    element.setAttribute('tabindex', '-1');
+                    if (options.keepTabindex !== true) {
+                        const remove = function () { element.removeAttribute('tabindex'); };
+                        if (typeof element.addEventListener === 'function') {
+                            element.addEventListener('blur', remove, { once: true });
+                        } else {
+                            setTimeout(remove, 0);
+                        }
+                    }
+                }
+            }
+            if (options.scroll !== false && typeof element.scrollIntoView === 'function') {
+                try {
+                    element.scrollIntoView({
+                        block: options.block || 'center',
+                        inline: options.inline || 'nearest',
+                        behavior: options.behavior || (prefersReducedMotion() ? 'auto' : 'smooth')
+                    });
+                } catch (_) {
+                    try { element.scrollIntoView(); } catch (__) { /* ignore */ }
+                }
+            }
+            try {
+                element.focus(options.preventScroll ? { preventScroll: true } : undefined);
+            } catch (_) {
+                try { element.focus(); } catch (__) { return false; }
+            }
+            return activeElement() === element || !d;
+        }
+        function focusFirst(container, options) {
+            const focusable = getFocusable(container, options);
+            return focusElement(focusable[0], Object.assign({ scroll: false }, options));
+        }
+        function saveFocus() {
+            const previous = activeElement();
+            return function restore() {
+                if (!previous || previous === activeElement()) return false;
+                if (previous.isConnected === false) return false;
+                return focusElement(previous, { scroll: false, keepTabindex: true });
+            };
+        }
+        function restoreFocus(target) {
+            if (target && target.nodeType === 1) return focusElement(target, { scroll: false });
+            const d = doc();
+            return focusElement(d && d.body, { scroll: false, tabindex: false });
+        }
+
+        /* ---------- Focus trap ---------- */
+        function createFocusTrap(container, options) {
+            options = options || {};
+            const target = typeof container === 'string'
+                ? (doc() && doc().querySelector(container))
+                : container;
+            if (!target) {
+                warnNow('focusTrap: контейнер не найден');
+                return function () {};
+            }
+            let active = false;
+            let release = null;
+            const restore = options.returnFocus === false ? null : saveFocus();
+            const documentObject = doc();
+
+            function onKeydown(event) {
+                if (!active) return;
+                if (event.key === 'Escape' || event.key === 'Esc') {
+                    if (options.escapeDeactivates !== false) {
+                        event.preventDefault();
+                        if (typeof options.onEscape === 'function') {
+                            try { options.onEscape(event, deactivate); } catch (err) { reportError(err, 'focusTrap.onEscape', null); }
+                        } else {
+                            deactivate();
+                        }
+                    }
+                    return;
+                }
+                if (event.key !== 'Tab' && event.keyCode !== 9) return;
+                const focusable = getFocusable(target, { includeRoot: true });
+                if (!focusable.length) {
+                    event.preventDefault();
+                    focusElement(target, { scroll: false, keepTabindex: true });
+                    return;
+                }
+                const first = focusable[0];
+                const last = focusable[focusable.length - 1];
+                const current = activeElement();
+                if (event.shiftKey) {
+                    if (current === first || !target.contains(current)) {
+                        event.preventDefault();
+                        focusElement(last, { scroll: false });
+                    }
+                } else if (current === last || !target.contains(current)) {
+                    event.preventDefault();
+                    focusElement(first, { scroll: false });
+                }
+            }
+            function onFocusIn(event) {
+                if (!active || options.guard === false) return;
+                if (!target.contains(event.target)) {
+                    const focusable = getFocusable(target, { includeRoot: true });
+                    if (focusable.length) focusElement(focusable[0], { scroll: false });
+                }
+            }
+            function onPointerDown(event) {
+                if (!active || options.clickOutsideDeactivates === true) {
+                    if (active && options.clickOutsideDeactivates === true && !target.contains(event.target)) {
+                        deactivate();
+                    }
+                    return;
+                }
+                if (options.allowOutsideClick === true) return;
+                if (!target.contains(event.target)) {
+                    event.preventDefault();
+                    focusFirst(target);
+                }
+            }
+            function activate() {
+                if (active) return trap;
+                active = true;
+                target.setAttribute('data-pulse-focus-trap', '');
+                if (typeof target.addEventListener === 'function') {
+                    target.addEventListener('keydown', onKeydown, true);
+                    target.addEventListener('focusin', onFocusIn, true);
+                    target.addEventListener('pointerdown', onPointerDown, true);
+                }
+                if (documentObject && documentObject !== target && typeof documentObject.addEventListener === 'function') {
+                    documentObject.addEventListener('keydown', onKeydown, true);
+                }
+                if (options.initialFocus !== false) {
+                    let initial = options.initialFocus;
+                    if (typeof initial === 'string') initial = target.querySelector(initial);
+                    if (initial && initial.nodeType === 1) focusElement(initial, { scroll: false });
+                    else if (!focusFirst(target, { includeRoot: true })) {
+                        focusElement(target, { scroll: false, keepTabindex: true });
+                    }
+                }
+                return trap;
+            }
+            function deactivate(reason) {
+                if (!active) return;
+                active = false;
+                target.removeAttribute('data-pulse-focus-trap');
+                if (typeof target.removeEventListener === 'function') {
+                    target.removeEventListener('keydown', onKeydown, true);
+                    target.removeEventListener('focusin', onFocusIn, true);
+                    target.removeEventListener('pointerdown', onPointerDown, true);
+                }
+                if (documentObject && typeof documentObject.removeEventListener === 'function') {
+                    documentObject.removeEventListener('keydown', onKeydown, true);
+                }
+                if (restore) restore();
+                if (typeof options.onDeactivate === 'function') {
+                    try { options.onDeactivate(reason); } catch (err) { reportError(err, 'focusTrap.onDeactivate', null); }
+                }
+            }
+            const trap = function releaseTrap() { deactivate(); };
+            trap.activate = activate;
+            trap.deactivate = deactivate;
+            trap.release = deactivate;
+            trap.destroy = deactivate;
+            trap.element = target;
+            Object.defineProperty(trap, 'active', { get() { return active; } });
+            if (options.active !== false) activate();
+            return trap;
+        }
+
+        /* ---------- aria-live ---------- */
+        function ensureLiveRegion(politeness, container) {
+            const d = doc();
+            if (!d) return null;
+            const kind = politeness === 'assertive' ? 'assertive' : 'polite';
+            if (liveRegions[kind] && liveRegions[kind].isConnected !== false) return liveRegions[kind];
+            const element = d.createElement('div');
+            element.setAttribute('id', 'pulse-live-' + kind);
+            element.setAttribute('data-pulse-live', kind);
+            element.setAttribute('role', kind === 'assertive' ? 'alert' : 'status');
+            element.setAttribute('aria-live', kind);
+            element.setAttribute('aria-atomic', 'true');
+            const style = element.style;
+            if (style) {
+                style.position = 'absolute';
+                style.width = '1px';
+                style.height = '1px';
+                style.padding = '0';
+                style.margin = '-1px';
+                style.overflow = 'hidden';
+                style.clip = 'rect(0, 0, 0, 0)';
+                style.whiteSpace = 'nowrap';
+                style.border = '0';
+            }
+            const host = container || (d.body || d.documentElement);
+            if (host && typeof host.appendChild === 'function') host.appendChild(element);
+            liveRegions[kind] = element;
+            return element;
+        }
+        function clearAnnouncements(politeness) {
+            const kinds = politeness ? [politeness] : Object.keys(liveRegions);
+            for (const kind of kinds) {
+                const region = liveRegions[kind];
+                if (!region) continue;
+                if (liveTimers[kind]) { clearTimeout(liveTimers[kind]); liveTimers[kind] = null; }
+                region.textContent = '';
+            }
+            return a11y;
+        }
+        function announce(message, options) {
+            if (message == null) return null;
+            if (typeof options === 'string') options = { politeness: options };
+            options = options || {};
+            const text = String(message);
+            const region = ensureLiveRegion(options.politeness, options.container);
+            if (!region) return null;
+            const kind = options.politeness === 'assertive' ? 'assertive' : 'polite';
+            if (liveTimers[kind]) { clearTimeout(liveTimers[kind]); liveTimers[kind] = null; }
+            if (region.textContent === text) {
+                region.textContent = '';
+                if (typeof setTimeout === 'function') {
+                    liveTimers[kind] = setTimeout(function () {
+                        region.textContent = text;
+                        liveTimers[kind] = null;
+                    }, 20);
+                } else {
+                    region.textContent = text;
+                }
+            } else {
+                region.textContent = text;
+            }
+            if (options.timeout !== 0) {
+                const timeout = options.timeout == null ? 7000 : Number(options.timeout);
+                if (timeout > 0) {
+                    liveTimers[kind] = setTimeout(function () {
+                        region.textContent = '';
+                        liveTimers[kind] = null;
+                    }, timeout);
+                }
+            }
+            return region;
+        }
+
+        /* ---------- Модальные окна ---------- */
+        function lockScroll() {
+            const d = doc();
+            if (!d || !d.body) return function () {};
+            scrollLocks++;
+            if (scrollLocks === 1) {
+                scrollState = {
+                    overflow: d.body.style.overflow,
+                    paddingRight: d.body.style.paddingRight
+                };
+                d.body.style.overflow = 'hidden';
+                if (typeof window !== 'undefined' && window.innerWidth && d.documentElement) {
+                    const gap = window.innerWidth - (d.documentElement.clientWidth || window.innerWidth);
+                    if (gap > 0) d.body.style.paddingRight = gap + 'px';
+                }
+            }
+            let released = false;
+            return function unlock() {
+                if (released) return;
+                released = true;
+                scrollLocks = Math.max(0, scrollLocks - 1);
+                if (scrollLocks === 0 && scrollState) {
+                    d.body.style.overflow = scrollState.overflow || '';
+                    d.body.style.paddingRight = scrollState.paddingRight || '';
+                    scrollState = null;
+                }
+            };
+        }
+        function hideOthers(element) {
+            if (!element || !element.parentNode) return function () {};
+            const hidden = [];
+            let current = element;
+            while (current && current.parentNode && current.nodeType === 1) {
+                const parent = current.parentNode;
+                for (const sibling of parent.childNodes || []) {
+                    if (sibling === current || sibling.nodeType !== 1) continue;
+                    hidden.push({
+                        element: sibling,
+                        ariaHidden: sibling.getAttribute('aria-hidden'),
+                        inert: sibling.hasAttribute('inert')
+                    });
+                    sibling.setAttribute('aria-hidden', 'true');
+                    if ('inert' in sibling) sibling.inert = true;
+                    else sibling.setAttribute('inert', '');
+                }
+                current = parent;
+                if (current === doc().body || current === doc().documentElement) break;
+            }
+            return function restoreHidden() {
+                for (const item of hidden) {
+                    if (item.ariaHidden == null) item.element.removeAttribute('aria-hidden');
+                    else item.element.setAttribute('aria-hidden', item.ariaHidden);
+                    if (!item.inert) item.element.removeAttribute('inert');
+                }
+            };
+        }
+        function createModal(target, options) {
+            options = options || {};
+            const element = typeof target === 'string'
+                ? (doc() && doc().querySelector(target))
+                : (typeof target === 'function' ? target() : target);
+            if (!element) {
+                warnNow('modal: элемент не найден');
+                return null;
+            }
+            let open = false;
+            let trap = null;
+            let restoreHidden = null;
+            let unlockScroll = null;
+            let restore = null;
+            let previousRole = element.getAttribute('role');
+            let previousModal = element.getAttribute('aria-modal');
+            let previousLabelledBy = element.getAttribute('aria-labelledby');
+            let previousDescribedBy = element.getAttribute('aria-describedby');
+            let previousLabel = element.getAttribute('aria-label');
+            const wasHidden = element.hasAttribute('hidden');
+
+            function onBackdrop(event) {
+                if (options.closeOnBackdrop !== false && event.target === element) close('backdrop');
+            }
+            function openModal() {
+                if (open) return controller;
+                open = true;
+                element.removeAttribute('hidden');
+                if (!previousRole || options.forceRole !== false) element.setAttribute('role', options.role || 'dialog');
+                if (options.ariaModal !== false) element.setAttribute('aria-modal', 'true');
+                if (options.labelledBy) element.setAttribute('aria-labelledby', options.labelledBy);
+                if (options.describedBy) element.setAttribute('aria-describedby', options.describedBy);
+                element.setAttribute('data-pulse-modal-open', '');
+                restore = options.restoreFocus === false ? null : saveFocus();
+                if (options.hideBackground !== false) restoreHidden = hideOthers(element);
+                if (options.lockScroll !== false) unlockScroll = lockScroll();
+                if (options.closeOnBackdrop !== false && typeof element.addEventListener === 'function') {
+                    element.addEventListener('click', onBackdrop);
+                }
+                trap = createFocusTrap(element, {
+                    initialFocus: options.initialFocus,
+                    returnFocus: false,
+                    escapeDeactivates: options.closeOnEscape !== false,
+                    onEscape: function (event) {
+                        if (typeof options.onEscape === 'function' && options.onEscape(event) === false) return;
+                        close('escape');
+                    },
+                    clickOutsideDeactivates: false,
+                    allowOutsideClick: true,
+                    guard: options.guardFocus === true
+                });
+                if (options.labelledBy == null && options.label) {
+                    element.setAttribute('aria-label', options.label);
+                }
+                if (typeof options.onOpen === 'function') {
+                    try { options.onOpen(controller); } catch (err) { reportError(err, 'modal.onOpen', null); }
+                }
+                return controller;
+            }
+            function close(reason) {
+                if (!open) return controller;
+                open = false;
+                if (trap) { trap.deactivate(reason); trap = null; }
+                element.removeAttribute('data-pulse-modal-open');
+                if (typeof element.removeEventListener === 'function') element.removeEventListener('click', onBackdrop);
+                if (restoreHidden) { restoreHidden(); restoreHidden = null; }
+                if (unlockScroll) { unlockScroll(); unlockScroll = null; }
+                if (previousRole == null) element.removeAttribute('role');
+                else element.setAttribute('role', previousRole);
+                if (previousModal == null) element.removeAttribute('aria-modal');
+                else element.setAttribute('aria-modal', previousModal);
+                if (previousLabelledBy == null) element.removeAttribute('aria-labelledby');
+                else element.setAttribute('aria-labelledby', previousLabelledBy);
+                if (previousDescribedBy == null) element.removeAttribute('aria-describedby');
+                else element.setAttribute('aria-describedby', previousDescribedBy);
+                if (previousLabel == null) element.removeAttribute('aria-label');
+                else element.setAttribute('aria-label', previousLabel);
+                if (wasHidden) element.setAttribute('hidden', '');
+                if (options.restoreFocus !== false) {
+                    if (restore) restore();
+                    else restoreFocus(options.returnFocus);
+                }
+                restore = null;
+                if (typeof options.onClose === 'function') {
+                    try { options.onClose(reason, controller); } catch (err) { reportError(err, 'modal.onClose', null); }
+                }
+                return controller;
+            }
+            const controller = {
+                element,
+                get isOpen() { return open; },
+                open: openModal,
+                close,
+                toggle() { return open ? close('toggle') : openModal(); },
+                destroy() { close('destroy'); return controller; }
+            };
+            if (options.open !== false) openModal();
+            return controller;
+        }
+
+        /* ---------- prefers-reduced-motion ---------- */
+        let motionQuery;
+        let motionQueried = false;
+        function reducedMotionQuery() {
+            if (motionQueried) return motionQuery;
+            motionQueried = true;
+            if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return null;
+            try { motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)'); } catch (_) { motionQuery = null; }
+            return motionQuery;
+        }
+        function prefersReducedMotion() {
+            const query = reducedMotionQuery();
+            return !!(query && query.matches);
+        }
+        function onReducedMotionChange(handler, options) {
+            options = options || {};
+            const query = reducedMotionQuery();
+            if (typeof handler !== 'function') return function () {};
+            if (!query) {
+                if (options.immediate) handler(false);
+                return function () {};
+            }
+            const listener = function (event) { handler(!!event.matches); };
+            if (options.immediate) handler(!!query.matches);
+            if (typeof query.addEventListener === 'function') {
+                query.addEventListener('change', listener);
+                return function () { query.removeEventListener('change', listener); };
+            }
+            if (typeof query.addListener === 'function') {
+                query.addListener(listener);
+                return function () { query.removeListener(listener); };
+            }
+            return function () {};
+        }
+        function motionSafe(fn, fallback) {
+            if (prefersReducedMotion()) {
+                if (typeof fallback === 'function') return fallback();
+                return undefined;
+            }
+            return typeof fn === 'function' ? fn() : undefined;
+        }
+
+        const api = {
+            isFocusable: isElementFocusable,
+            isVisible,
+            getFocusable,
+            focusElement,
+            focusFirst,
+            saveFocus,
+            restoreFocus,
+            createFocusTrap,
+            focusTrap: createFocusTrap,
+            trapFocus: createFocusTrap,
+            announce,
+            clearAnnouncements,
+            ensureLiveRegion,
+            get liveRegions() { return liveRegions; },
+            hideOthers,
+            lockScroll,
+            createModal,
+            modal: createModal,
+            prefersReducedMotion,
+            onReducedMotionChange,
+            motionSafe,
+            get prefersReducedMotionQuery() { return reducedMotionQuery(); }
+        };
+        return api;
+    })();
+
+    /* =====================================================================
+       РОУТЕР
+       =====================================================================
+       history/hash/memory, вложенные маршруты, params/query, named routes,
+       beforeEach/beforeEnter/afterEach, redirect, 404, lazy-компоненты,
+       scroll restoration, focus management + aria-live (a11y).
+       ===================================================================== */
+    const NavigationFailureType = Object.freeze({
+        aborted: 4,
+        cancelled: 8,
+        duplicated: 16,
+        redirected: 32,
+        error: 64
+    });
+    let routeUid = 0;
+    let routerUid = 0;
+
+    function escapeRegExp(value) {
+        return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+    function toNonCapturing(pattern) {
+        return String(pattern).replace(/(^|[^\\])\((?!\?)/g, '$1(?:');
+    }
+    function safeDecode(value) {
+        if (value == null) return value;
+        try { return decodeURIComponent(value); } catch (_) { return value; }
+    }
+    function normalizePath(path) {
+        let value = String(path == null ? '/' : path);
+        if (!value) value = '/';
+        if (value[0] !== '/') value = '/' + value;
+        value = value.replace(/\/+/g, '/');
+        if (value.length > 1) value = value.replace(/\/+$/, '');
+        return value || '/';
+    }
+    function normalizeHash(hash) {
+        if (!hash) return '';
+        const value = String(hash);
+        return value[0] === '#' ? value : '#' + value;
+    }
+    function joinRoutePath(parent, child) {
+        const rawChild = String(child == null ? '' : child);
+        if (!parent) return normalizePath(rawChild || '/');
+        if (rawChild.startsWith('/')) return normalizePath(rawChild);
+        if (!rawChild) return normalizePath(parent);
+        return normalizePath(parent === '/' ? '/' + rawChild : parent + '/' + rawChild);
+    }
+    function parseQueryString(source) {
+        const out = {};
+        let text = String(source == null ? '' : source);
+        if (text[0] === '?') text = text.slice(1);
+        if (!text) return out;
+        for (const part of text.split('&')) {
+            if (!part) continue;
+            const eq = part.indexOf('=');
+            const rawKey = eq < 0 ? part : part.slice(0, eq);
+            const rawValue = eq < 0 ? '' : part.slice(eq + 1);
+            const key = safeDecode(rawKey.replace(/\+/g, ' '));
+            const value = safeDecode(rawValue.replace(/\+/g, ' '));
+            if (!key) continue;
+            if (Object.prototype.hasOwnProperty.call(out, key)) {
+                out[key] = Array.isArray(out[key]) ? out[key].concat(value) : [out[key], value];
+            } else {
+                out[key] = value;
+            }
+        }
+        return out;
+    }
+    function normalizeQuery(query) {
+        if (!query || typeof query !== 'object') return {};
+        const out = {};
+        for (const key of Object.keys(query)) {
+            const value = query[key];
+            if (value == null) continue;
+            out[key] = Array.isArray(value) ? value.map(item => String(item)) : String(value);
+        }
+        return out;
+    }
+    function stringifyQuery(query) {
+        if (!query) return '';
+        const parts = [];
+        for (const key of Object.keys(query)) {
+            const value = query[key];
+            if (value == null) continue;
+            const values = Array.isArray(value) ? value : [value];
+            for (const item of values) {
+                if (item == null) continue;
+                parts.push(encodeURIComponent(key) + '=' + encodeURIComponent(String(item)));
+            }
+        }
+        return parts.length ? '?' + parts.join('&') : '';
+    }
+    function parseFullLocation(location) {
+        let text = String(location == null ? '' : location);
+        let hash = '';
+        const hashIndex = text.indexOf('#');
+        if (hashIndex >= 0) {
+            hash = normalizeHash(text.slice(hashIndex + 1));
+            text = text.slice(0, hashIndex);
+        }
+        let query = {};
+        const queryIndex = text.indexOf('?');
+        if (queryIndex >= 0) {
+            query = parseQueryString(text.slice(queryIndex + 1));
+            text = text.slice(0, queryIndex);
+        }
+        if (!text) text = '/';
+        return { path: normalizePath(text), query, hash };
+    }
+    function fullPathOf(path, query, hash) {
+        return normalizePath(path) + stringifyQuery(query) + normalizeHash(hash);
+    }
+    function compileRoutePattern(path, sensitive) {
+        const tokens = [];
+        const keys = [];
+        let source = '';
+        let score = 0;
+        let staticCount = 0;
+        let paramCount = 0;
+        let wildcard = false;
+        const segments = String(path).split('/');
+        for (let segment of segments) {
+            if (!segment) continue;
+            if (segment === '*') {
+                tokens.push({ type: 'wildcard', name: 'pathMatch', modifier: '*' });
+                keys.push('pathMatch');
+                source += '(?:/(.*))?';
+                wildcard = true;
+                continue;
+            }
+            if (segment[0] !== ':') {
+                tokens.push({ type: 'static', value: segment });
+                source += '/' + escapeRegExp(segment);
+                staticCount++;
+                score += 100;
+                continue;
+            }
+            let body = segment.slice(1);
+            let modifier = '';
+            if (/[?*+]$/.test(body)) {
+                modifier = body.slice(-1);
+                body = body.slice(0, -1);
+            }
+            let name = body;
+            let pattern = null;
+            const open = body.indexOf('(');
+            if (open >= 0 && body.endsWith(')')) {
+                name = body.slice(0, open);
+                pattern = body.slice(open + 1, -1);
+            }
+            if (!name) name = 'param' + (tokens.length + 1);
+            pattern = toNonCapturing(pattern || '[^/]+');
+            const token = { type: 'param', name, pattern, modifier };
+            tokens.push(token);
+            keys.push(name);
+            paramCount++;
+            score += 10;
+            if (modifier === '?' || modifier === '*') {
+                source += '(?:/(' + pattern + '))' + (modifier === '*' ? '*' : '?');
+            } else if (modifier === '+') {
+                source += '(?:/(' + pattern + '))+';
+            } else {
+                source += '/(' + pattern + ')';
+            }
+            if (modifier === '*' && pattern === '.*') wildcard = true;
+        }
+        if (!tokens.length) source = '';
+        const flags = sensitive ? '' : 'i';
+        return {
+            tokens,
+            keys,
+            regex: new RegExp('^' + (source || '') + '/?$', flags),
+            score: score + (wildcard ? -1000 : 0) + String(path).length * 0.01,
+            staticCount,
+            paramCount,
+            wildcard
+        };
+    }
+    function stringifyRoute(record, params) {
+        let path = '';
+        for (const token of record.match.tokens) {
+            if (token.type === 'static') {
+                path += '/' + token.value;
+                continue;
+            }
+            if (token.type === 'wildcard') {
+                const value = params[token.name] != null ? params[token.name] : params.pathMatch;
+                if (value != null && value !== '') path += '/' + String(value).replace(/^\/+/, '');
+                continue;
+            }
+            let value = params[token.name];
+            if (Array.isArray(value)) value = value.join('/');
+            if (value == null || value === '') {
+                if (token.modifier === '?' || token.modifier === '*') continue;
+                warnOnce('router:param:' + record.fullPath + ':' + token.name,
+                    'router: не передан обязательный параметр "' + token.name + '" для ' + record.fullPath);
+                continue;
+            }
+            const allowSlash = token.modifier === '*' || token.modifier === '+'
+                || /\.\*/.test(token.pattern || '');
+            const encoded = allowSlash
+                ? String(value).split('/').map(encodeURIComponent).join('/')
+                : encodeURIComponent(String(value));
+            path += '/' + encoded;
+        }
+        return normalizePath(path || '/');
+    }
+    function substitutePathParams(path, params) {
+        if (!params) return path;
+        return String(path).replace(/:([A-Za-z_$][\w$]*)(?:\(([^)]*)\))?([?*+]?)/g,
+            function (match, name, pattern, modifier) {
+                const value = params[name];
+                if (value == null || value === '') return modifier === '?' || modifier === '*' ? '' : match;
+                return encodeURIComponent(String(value));
+            });
+    }
+
+    /* ---------- History-режимы ---------- */
+    function createMemoryHistory(initial) {
+        const parsed = parseFullLocation(initial || '/');
+        let current = fullPathOf(parsed.path, parsed.query, parsed.hash);
+        let entries = [current];
+        let index = 0;
+        const listeners = new Set();
+        function emit(action, state) {
+            for (const listener of [...listeners]) {
+                try { listener({ location: current, state: state || null, action }); }
+                catch (err) { reportError(err, 'router.history', null); }
+            }
+        }
+        return {
+            mode: 'memory',
+            base: '',
+            get location() { return current; },
+            get state() { return null; },
+            createHref(fullPath) { return fullPath; },
+            push(to) {
+                current = String(to);
+                entries = entries.slice(0, index + 1);
+                entries.push(current);
+                index = entries.length - 1;
+            },
+            replace(to) {
+                current = String(to);
+                entries[index] = current;
+            },
+            go(delta) {
+                const next = index + Number(delta || 0);
+                if (next < 0 || next >= entries.length || next === index) return;
+                index = next;
+                current = entries[index];
+                emit('pop', null);
+            },
+            listen(fn) {
+                listeners.add(fn);
+                return function () { listeners.delete(fn); };
+            },
+            stop() { listeners.clear(); }
+        };
+    }
+    function createWebHistory(base) {
+        const win = typeof window !== 'undefined' ? window : null;
+        if (!win || !win.history || !win.location || typeof win.history.pushState !== 'function') {
+            return createMemoryHistory(base || '/');
+        }
+        const normalizedBase = base && base !== '/'
+            ? normalizePath(base).replace(/\/$/, '')
+            : '';
+        function readLocation() {
+            let path = win.location.pathname || '/';
+            if (normalizedBase) {
+                if (path === normalizedBase) path = '/';
+                else if (path.startsWith(normalizedBase + '/')) path = path.slice(normalizedBase.length);
+            }
+            return normalizePath(path) + (win.location.search || '') + (win.location.hash || '');
+        }
+        function createHref(fullPath) {
+            const value = String(fullPath || '/');
+            if (!normalizedBase) return value;
+            return normalizedBase + (value[0] === '/' ? value : '/' + value);
+        }
+        let unlisten = null;
+        return {
+            mode: 'history',
+            base: normalizedBase,
+            get location() { return readLocation(); },
+            get state() { return win.history.state || null; },
+            createHref,
+            push(to, state) {
+                win.history.pushState(state || { pulse: true }, '', createHref(to));
+            },
+            replace(to, state) {
+                win.history.replaceState(state || { pulse: true }, '', createHref(to));
+            },
+            go(delta) { win.history.go(Number(delta || 0)); },
+            listen(fn) {
+                const handler = function () {
+                    fn({ location: readLocation(), state: win.history.state || null, action: 'pop' });
+                };
+                win.addEventListener('popstate', handler);
+                unlisten = function () { win.removeEventListener('popstate', handler); };
+                return unlisten;
+            },
+            stop() { if (unlisten) unlisten(); }
+        };
+    }
+    function createWebHashHistory(base) {
+        const win = typeof window !== 'undefined' ? window : null;
+        if (!win || !win.history || !win.location || typeof win.history.pushState !== 'function') {
+            return createMemoryHistory(base || '/');
+        }
+        const normalizedBase = base && base !== '/'
+            ? normalizePath(base).replace(/\/$/, '')
+            : '';
+        function readLocation() {
+            let hash = win.location.hash ? win.location.hash.slice(1) : '';
+            if (!hash) hash = '/';
+            if (hash[0] !== '/') hash = '/' + hash;
+            const parsed = parseFullLocation(hash);
+            let path = parsed.path;
+            if (normalizedBase) {
+                if (path === normalizedBase) path = '/';
+                else if (path.startsWith(normalizedBase + '/')) path = path.slice(normalizedBase.length);
+            }
+            return fullPathOf(path, parsed.query, parsed.hash);
+        }
+        function createHref(fullPath) {
+            const value = String(fullPath || '/');
+            return '#' + (normalizedBase ? normalizedBase + (value[0] === '/' ? value : '/' + value) : value);
+        }
+        let unlisten = null;
+        let last = readLocation();
+        return {
+            mode: 'hash',
+            base: normalizedBase,
+            get location() { return readLocation(); },
+            get state() { return win.history.state || null; },
+            createHref,
+            push(to, state) {
+                last = readLocation();
+                win.history.pushState(state || { pulse: true }, '', createHref(to));
+            },
+            replace(to, state) {
+                last = readLocation();
+                win.history.replaceState(state || { pulse: true }, '', createHref(to));
+            },
+            go(delta) { win.history.go(Number(delta || 0)); },
+            listen(fn) {
+                const handler = function () {
+                    const next = readLocation();
+                    if (next === last) return;
+                    last = next;
+                    fn({ location: next, state: win.history.state || null, action: 'pop' });
+                };
+                win.addEventListener('popstate', handler);
+                win.addEventListener('hashchange', handler);
+                unlisten = function () {
+                    win.removeEventListener('popstate', handler);
+                    win.removeEventListener('hashchange', handler);
+                };
+                return unlisten;
+            },
+            stop() { if (unlisten) unlisten(); }
+        };
+    }
+    function pickHistory(options) {
+        options = options || {};
+        if (options.history && typeof options.history.push === 'function') return options.history;
+        const mode = options.mode || (typeof options.history === 'string' ? options.history : 'history');
+        if (mode === 'hash') return createWebHashHistory(options.base || '');
+        if (mode === 'memory') return createMemoryHistory(options.initialLocation || options.base || '/');
+        return createWebHistory(options.base || '');
+    }
+
+    /* ---------- Роутер ---------- */
+    function createRouter(options) {
+        options = options || {};
+        const router = {
+            id: ++routerUid,
+            options,
+            history: pickHistory(options),
+            state: shallowReactive({ route: null, ready: false, pending: false, error: null }),
+            routes: [],
+            routeMap: new Map(),
+            beforeGuards: [],
+            resolveGuards: [],
+            afterHooks: [],
+            errorHandlers: [],
+            scrollPositions: new Map(),
+            _viewRoots: new Map(),
+            _installed: new Set(),
+            _notFound: null,
+            _started: false,
+            _unlisten: null,
+            _navId: 0,
+            _ready: null,
+            _readyResolve: null
+        };
+        router._ready = new Promise(function (resolve) { router._readyResolve = resolve; });
+
+        function finishReady(value) {
+            if (!router.state.ready) {
+                router.state.ready = true;
+                if (router._readyResolve) router._readyResolve(value);
+                router._readyResolve = null;
+            }
+        }
+        function isLocation(value) {
+            return typeof value === 'string'
+                || (value && typeof value === 'object'
+                    && (value.name != null || value.path != null || value.query != null
+                        || value.hash != null || value.params != null));
+        }
+        function resolveTarget(location, from) {
+            const source = location == null ? '/' : location;
+            let name = null;
+            let path;
+            let query = {};
+            let hash = '';
+            let replace = false;
+            let state;
+            let force = false;
+            if (typeof source === 'string') {
+                let raw = source;
+                if (raw[0] === '#') {
+                    path = from ? from.path : '/';
+                    query = from ? Object.assign({}, from.query) : {};
+                    hash = normalizeHash(raw.slice(1));
+                } else if (raw[0] === '?') {
+                    path = from ? from.path : '/';
+                    const parsed = parseFullLocation(raw);
+                    query = parsed.query;
+                    hash = parsed.hash;
+                } else {
+                    if (!raw.startsWith('/') && from) {
+                        const basePath = from.path.replace(/\/[^/]*$/, '') || '/';
+                        raw = (basePath === '/' ? '' : basePath) + '/' + raw;
+                    }
+                    const parsed = parseFullLocation(raw);
+                    path = parsed.path;
+                    query = parsed.query;
+                    hash = parsed.hash;
+                }
+            } else if (source && typeof source === 'object') {
+                replace = !!source.replace;
+                state = source.state;
+                force = !!source.force;
+                if (source.name != null) {
+                    name = String(source.name);
+                    const record = router.routeMap.get(name);
+                    if (!record) {
+                        reportError('router: маршрут не найден: ' + name, 'router', null);
+                        path = '/';
+                    } else {
+                        const params = Object.assign({},
+                            from && from.name === name ? from.params : {},
+                            source.params || {});
+                        path = stringifyRoute(record, params);
+                    }
+                } else if (source.path != null) {
+                    path = substitutePathParams(String(source.path), source.params);
+                    const parsed = parseFullLocation(path);
+                    path = parsed.path;
+                    if (source.query === undefined) query = parsed.query;
+                    if (!source.hash) hash = parsed.hash;
+                } else if (from) {
+                    path = from.path;
+                    query = Object.assign({}, from.query);
+                } else {
+                    path = '/';
+                }
+                if (source.query !== undefined) query = normalizeQuery(source.query);
+                if (source.hash !== undefined) hash = normalizeHash(source.hash);
+            } else {
+                path = '/';
+            }
+            path = normalizePath(path);
+            const fullPath = fullPathOf(path, query, hash);
+            const match = matchRoute(path);
+            const matched = match ? match.record.matched.slice() : [];
+            const params = match ? match.params : {};
+            const meta = {};
+            for (const record of matched) {
+                if (record.meta && typeof record.meta === 'object') {
+                    for (const key in record.meta) meta[key] = record.meta[key];
+                }
+            }
+            const leaf = matched.length ? matched[matched.length - 1] : null;
+            const target = {
+                name: leaf ? leaf.name || null : null,
+                path,
+                fullPath,
+                params,
+                query,
+                hash,
+                matched,
+                meta,
+                href: router.history.createHref(fullPath),
+                replace,
+                state,
+                force,
+                redirectedFrom: null
+            };
+            return target;
+        }
+        function matchRoute(path) {
+            const normalized = normalizePath(path);
+            const records = router.routes.slice().sort((a, b) =>
+                b.match.score - a.match.score || b.depth - a.depth || a.order - b.order);
+            for (const record of records) {
+                const result = record.match.regex.exec(normalized);
+                if (!result) continue;
+                const params = {};
+                for (let i = 0; i < record.match.keys.length; i++) {
+                    const key = record.match.keys[i];
+                    let value = result[i + 1];
+                    if (value === undefined) continue;
+                    value = safeDecode(value);
+                    if (Object.prototype.hasOwnProperty.call(params, key)) {
+                        const prev = params[key];
+                        params[key] = Array.isArray(prev) ? prev.concat(value) : [prev, value];
+                    } else {
+                        params[key] = value;
+                    }
+                }
+                return { record, params };
+            }
+            return null;
+        }
+        function getRedirect(target) {
+            const leaf = target.matched.length ? target.matched[target.matched.length - 1] : null;
+            if (!leaf || leaf.redirect == null) return null;
+            let redirect = leaf.redirect;
+            if (typeof redirect === 'function') {
+                try { redirect = redirect(target); }
+                catch (err) { reportError(err, 'router.redirect', null); return null; }
+            }
+            return isLocation(redirect) ? redirect : null;
+        }
+        function makeFailure(type, to, from, error) {
+            const code = NavigationFailureType[type] || 0;
+            const failure = {
+                name: 'NavigationFailure',
+                message: error ? error.message : ('router: навигация ' + type),
+                type,
+                code,
+                to,
+                from,
+                error: error || null,
+                _isNavigationFailure: true
+            };
+            return failure;
+        }
+        function callGuard(fn, to, from) {
+            return new Promise(function (resolve, reject) {
+                let settled = false;
+                function done(value) {
+                    if (settled) return;
+                    settled = true;
+                    resolve(value);
+                }
+                function fail(err) {
+                    if (settled) return;
+                    settled = true;
+                    reject(err);
+                }
+                let result;
+                try {
+                    if (fn.length >= 3) {
+                        result = fn(to, from, function next(value) {
+                            if (value instanceof Error) fail(value);
+                            else done(value === undefined ? true : value);
+                        });
+                    } else {
+                        result = fn(to, from);
+                    }
+                } catch (err) {
+                    fail(err);
+                    return;
+                }
+                if (result && typeof result.then === 'function') {
+                    result.then(function (value) {
+                        if (fn.length >= 3) {
+                            if (value !== undefined) done(value);
+                        } else done(value === undefined ? true : value);
+                    }, fail);
+                } else if (fn.length < 3) {
+                    done(result === undefined ? true : result);
+                } else if (result !== undefined) {
+                    done(result);
+                }
+            });
+        }
+        async function runGuards(to, from, navId) {
+            const guards = router.beforeGuards.slice();
+            for (const record of to.matched) {
+                if (from && from.matched && from.matched.indexOf(record) >= 0) continue;
+                if (record.beforeEnter) guards.push(...record.beforeEnter);
+            }
+            guards.push(...router.resolveGuards);
+            for (const guard of guards) {
+                if (navId !== router._navId) return { cancelled: true };
+                let result;
+                try {
+                    result = await callGuard(guard, to, from);
+                } catch (err) {
+                    return { error: err };
+                }
+                if (result === false) return { abort: true };
+                if (isLocation(result)) return { redirect: result };
+            }
+            return null;
+        }
+        async function loadMatched(to, navId) {
+            for (const record of to.matched) {
+                if (navId !== router._navId) return false;
+                if (typeof record.component !== 'function' || record._loaded) continue;
+                if (!record._loading) {
+                    record._loading = Promise.resolve()
+                        .then(() => record.component())
+                        .then(function (module) {
+                            let component = module;
+                            if (module && module.__esModule && module.default) component = module.default;
+                            else if (module && module.default && typeof module.default === 'object') component = module.default;
+                            else if (module && module.component) component = module.component;
+                            if (!component) throw new Error('router: lazy-компонент не вернул компонент');
+                            record.component = component;
+                            record._loaded = true;
+                            record._loading = null;
+                            return component;
+                        }, function (err) {
+                            record._loading = null;
+                            throw err;
+                        });
+                }
+                await record._loading;
+            }
+            return true;
+        }
+        function saveScroll(route) {
+            if (!route || typeof window === 'undefined') return;
+            try {
+                const key = route.fullPath;
+                router.scrollPositions.set(key, {
+                    left: typeof window.scrollX === 'number' ? window.scrollX : (window.pageXOffset || 0),
+                    top: typeof window.scrollY === 'number' ? window.scrollY : (window.pageYOffset || 0)
+                });
+            } catch (_) { /* ignore */ }
+        }
+        function scrollToPosition(position, element) {
+            if (!position) return;
+            const left = position.left != null ? position.left : (position.x != null ? position.x : 0);
+            const top = position.top != null ? position.top : (position.y != null ? position.y : 0);
+            const behavior = position.behavior || (a11y.prefersReducedMotion() ? 'auto' : 'smooth');
+            if (element && typeof element.scrollTo === 'function') {
+                try { element.scrollTo({ left, top, behavior }); return; } catch (_) { /* ignore */ }
+            }
+            if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+                try { window.scrollTo({ left, top, behavior }); }
+                catch (_) { try { window.scrollTo(left, top); } catch (__) { /* ignore */ } }
+            }
+        }
+        function resolveScrollElement(position) {
+            if (!position) return null;
+            if (position.el && typeof position.el === 'string' && typeof document !== 'undefined') {
+                return document.querySelector(position.el);
+            }
+            if (position.el && position.el.nodeType === 1) return position.el;
+            return null;
+        }
+        async function performScroll(to, from, saved, isPop) {
+            let behaviorResult = null;
+            if (typeof router.options.scrollBehavior === 'function') {
+                try { behaviorResult = await router.options.scrollBehavior(to, from, isPop ? saved : null); }
+                catch (err) { reportError(err, 'router.scrollBehavior', null); }
+            }
+            if (behaviorResult === false) return;
+            if (behaviorResult && typeof behaviorResult === 'object') {
+                const element = resolveScrollElement(behaviorResult);
+                scrollToPosition(behaviorResult, element);
+                return;
+            }
+            if (to.hash && typeof document !== 'undefined') {
+                const id = safeDecode(to.hash.slice(1));
+                let element = null;
+                try { element = document.getElementById ? document.getElementById(id) : null; } catch (_) { /* ignore */ }
+                if (!element && document.querySelector) {
+                    try { element = document.querySelector('[name="' + String(id).replace(/"/g, '\\"') + '"]'); } catch (_) { /* ignore */ }
+                }
+                if (element) {
+                    if (typeof element.scrollIntoView === 'function') {
+                        try { element.scrollIntoView({ behavior: a11y.prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' }); }
+                        catch (_) { try { element.scrollIntoView(); } catch (__) { /* ignore */ } }
+                    }
+                    return;
+                }
+            }
+            if (isPop && saved) {
+                scrollToPosition(saved);
+                return;
+            }
+            scrollToPosition({ left: 0, top: 0, behavior: a11y.prefersReducedMotion() ? 'auto' : 'smooth' });
+        }
+        function updateTitle(to) {
+            if (typeof document === 'undefined' || router.options.title === false) return;
+            const title = to.meta && to.meta.title;
+            if (title != null && title !== false) {
+                try { document.title = String(title); } catch (_) { /* ignore */ }
+            }
+        }
+        function findFocusElement(root, selector) {
+            if (!selector) return null;
+            const scope = root && typeof root.querySelector === 'function' ? root : null;
+            if (scope) {
+                try {
+                    const found = scope.querySelector(selector);
+                    if (found) return found;
+                } catch (_) { /* ignore */ }
+            }
+            if (typeof document !== 'undefined' && document.querySelector) {
+                try { return document.querySelector(selector); } catch (_) { return null; }
+            }
+            return null;
+        }
+        function applyFocus(to, from, initial) {
+            const meta = to.meta || {};
+            let focus = meta.focus !== undefined ? meta.focus : router.options.focus;
+            if (focus === false || (initial && router.options.focusOnInitial !== true)) return;
+            if (typeof focus === 'function') {
+                try { focus = focus(to, from, router); }
+                catch (err) { reportError(err, 'router.focus', null); return; }
+                if (focus === false) return;
+            }
+            let target = null;
+            if (focus && focus.nodeType === 1) target = focus;
+            if (!target && typeof focus === 'string') target = findFocusElement(router._viewRoots.get(0), focus);
+            if (!target && to.hash) {
+                const id = safeDecode(to.hash.slice(1));
+                target = findFocusElement(router._viewRoots.get(0), '#' + id);
+                if (!target && typeof document !== 'undefined' && document.getElementById) {
+                    try { target = document.getElementById(id); } catch (_) { /* ignore */ }
+                }
+            }
+            if (!target) {
+                const selectors = ['[data-route-focus]', '[autofocus]', 'h1', '[role="main"]', 'main'];
+                const root = router._viewRoots.get(0);
+                for (const selector of selectors) {
+                    target = findFocusElement(root, selector);
+                    if (target) break;
+                }
+                if (!target) target = root;
+            }
+            if (target) a11y.focusElement(target, { scroll: false, keepTabindex: false });
+        }
+        function applyAnnounce(to, from, initial) {
+            const meta = to.meta || {};
+            let message = meta.announce;
+            if (initial && router.options.announceOnInitial !== true) return;
+            if (router.options.announce === false || message === false || meta.announce === false) return;
+            if (typeof message === 'function') {
+                try { message = message(to, from, router); }
+                catch (err) { reportError(err, 'router.announce', null); return; }
+            }
+            if (typeof router.options.announce === 'function') {
+                try { message = router.options.announce(to, from, router); }
+                catch (err) { reportError(err, 'router.announce', null); return; }
+            }
+            if (typeof message === 'string' && message) {
+                a11y.announce(message, {
+                    politeness: meta.live || router.options.live || 'polite'
+                });
+                return;
+            }
+            if (typeof document !== 'undefined' && document.title && meta.title) {
+                a11y.announce(document.title, { politeness: meta.live || 'polite' });
+            }
+        }
+        async function afterCommit(to, from, opts) {
+            updateTitle(to);
+            runAfterHooks(to, from, null);
+            await nextTick();
+            await performScroll(to, from, router.scrollPositions.get(to.fullPath), !!opts.fromPop);
+            applyFocus(to, from, !!opts.initial);
+            applyAnnounce(to, from, !!opts.initial);
+        }
+        function runAfterHooks(to, from, failure) {
+            for (const hook of router.afterHooks.slice()) {
+                try { hook(to, from, failure); }
+                catch (err) { reportError(err, 'router.afterEach', null); }
+            }
+        }
+        function handleError(err, to, from) {
+            router.state.error = err;
+            const failure = makeFailure('error', to, from, err);
+            for (const handler of router.errorHandlers.slice()) {
+                try { handler(err, to, from); } catch (handlerErr) { reportError(handlerErr, 'router.onError', null); }
+            }
+            reportError(err, 'router', null);
+            runAfterHooks(to, from, failure);
+            return failure;
+        }
+
+        async function navigate(location, opts) {
+            opts = opts || {};
+            const navId = ++router._navId;
+            const from = router.state.route;
+            router.state.pending = true;
+            let target = location;
+            let redirectedFrom = null;
+            let redirectCount = 0;
+            while (true) {
+                if (navId !== router._navId) return makeFailure('cancelled', null, from);
+                const to = resolveTarget(target, from);
+                if (redirectedFrom) to.redirectedFrom = redirectedFrom;
+                if (!opts.fromPop && !opts.force && from && to.fullPath === from.fullPath) {
+                    router.state.pending = false;
+                    const failure = makeFailure('duplicated', to, from);
+                    runAfterHooks(to, from, failure);
+                    finishReady(to);
+                    return failure;
+                }
+                const redirect = getRedirect(to);
+                if (redirect != null) {
+                    redirectedFrom = redirectedFrom || to;
+                    target = redirect;
+                    if (++redirectCount > 12) {
+                        router.state.pending = false;
+                        return handleError(new Error('router: слишком много redirect'), to, from);
+                    }
+                    continue;
+                }
+                const guardResult = await runGuards(to, from, navId);
+                if (guardResult && guardResult.cancelled) {
+                    return makeFailure('cancelled', to, from);
+                }
+                if (guardResult && guardResult.abort) {
+                    router.state.pending = false;
+                    const failure = makeFailure('aborted', to, from);
+                    runAfterHooks(to, from, failure);
+                    finishReady(to);
+                    return failure;
+                }
+                if (guardResult && guardResult.redirect) {
+                    redirectedFrom = redirectedFrom || to;
+                    target = guardResult.redirect;
+                    if (++redirectCount > 12) {
+                        router.state.pending = false;
+                        return handleError(new Error('router: слишком много redirect'), to, from);
+                    }
+                    continue;
+                }
+                if (guardResult && guardResult.error) {
+                    router.state.pending = false;
+                    const failure = handleError(guardResult.error, to, from);
+                    finishReady(to);
+                    throw guardResult.error;
+                }
+                try {
+                    await loadMatched(to, navId);
+                } catch (err) {
+                    router.state.pending = false;
+                    const failure = handleError(err, to, from);
+                    finishReady(to);
+                    throw err;
+                }
+                if (navId !== router._navId) return makeFailure('cancelled', to, from);
+                saveScroll(from);
+                if (!opts.fromPop) {
+                    if (opts.replace || to.replace) router.history.replace(to.fullPath, to.state);
+                    else router.history.push(to.fullPath, to.state);
+                }
+                router.state.route = to;
+                router.state.pending = false;
+                router.state.error = null;
+                finishReady(to);
+                await afterCommit(to, from, opts);
+                return to;
+            }
+        }
+
+        Object.defineProperty(router, 'currentRoute', {
+            get() { return router.state.route; },
+            enumerable: true
+        });
+
+        router.install = function (app) {
+            if (!app) return router;
+            if (router._installed.has(app)) return router;
+            router._installed.add(app);
+            app.views.set('router-view', function (node, scope, bag, viewOptions) {
+                return mountRouterView(router, node, scope, bag, viewOptions);
+            });
+            if (typeof app.provide === 'function') app.provide('$router', router);
+            if (typeof app.component === 'function' && !app.components.has('router-link')) {
+                app.component('router-link', createRouterLinkDefinition(router));
+            }
+            app.router = router;
+            if (router.options.autoStart !== false && !router._started) router.start();
+            return router;
+        };
+        router.start = function () {
+            if (router._started) return router._ready;
+            router._started = true;
+            if (typeof router.history.listen === 'function') {
+                router._unlisten = router.history.listen(function (info) {
+                    const location = info && info.location != null ? info.location : router.history.location;
+                    const current = router.state.route;
+                    if (current && current.fullPath === location) return;
+                    navigate(location, { fromPop: true }).catch(function (err) {
+                        reportError(err, 'router.start', null);
+                    });
+                });
+            }
+            const initial = router.options.initialLocation != null
+                ? router.options.initialLocation
+                : router.history.location;
+            navigate(initial, { replace: true, initial: true, force: true }).catch(function (err) {
+                reportError(err, 'router.start', null);
+                if (router._readyResolve) {
+                    router.state.ready = true;
+                    router._readyResolve(null);
+                    router._readyResolve = null;
+                }
+            });
+            return router._ready;
+        };
+        router.stop = function () {
+            if (router._unlisten) router._unlisten();
+            if (typeof router.history.stop === 'function') router.history.stop();
+            router._unlisten = null;
+            router._started = false;
+            return router;
+        };
+        router.push = function (location) {
+            return navigate(location, { replace: false });
+        };
+        router.replace = function (location) {
+            return navigate(location, { replace: true });
+        };
+        router.go = function (delta) { router.history.go(delta); };
+        router.back = function () { router.history.go(-1); };
+        router.forward = function () { router.history.go(1); };
+        router.resolve = function (location) { return resolveTarget(location, router.state.route); };
+        router.href = function (location) { return router.resolve(location).href; };
+        router.isReady = function () { return router._ready; };
+        router.isActive = function (location, exact) {
+            const current = router.state.route;
+            if (!current) return false;
+            const target = router.resolve(location);
+            if (exact) return current.fullPath === target.fullPath;
+            if (target.name != null) {
+                return current.matched.some(record => record.name === target.name)
+                    || (current.name === target.name);
+            }
+            const path = target.path.replace(/\/$/, '') || '/';
+            if (path === '/') return current.path === '/';
+            return current.path === path || current.path.startsWith(path + '/');
+        };
+        router.beforeEach = function (fn) {
+            if (typeof fn !== 'function') return function () {};
+            router.beforeGuards.push(fn);
+            return function () {
+                const index = router.beforeGuards.indexOf(fn);
+                if (index >= 0) router.beforeGuards.splice(index, 1);
+            };
+        };
+        router.beforeResolve = function (fn) {
+            if (typeof fn !== 'function') return function () {};
+            router.resolveGuards.push(fn);
+            return function () {
+                const index = router.resolveGuards.indexOf(fn);
+                if (index >= 0) router.resolveGuards.splice(index, 1);
+            };
+        };
+        router.afterEach = function (fn) {
+            if (typeof fn !== 'function') return function () {};
+            router.afterHooks.push(fn);
+            return function () {
+                const index = router.afterHooks.indexOf(fn);
+                if (index >= 0) router.afterHooks.splice(index, 1);
+            };
+        };
+        router.onError = function (fn) {
+            if (typeof fn !== 'function') return function () {};
+            router.errorHandlers.push(fn);
+            return function () {
+                const index = router.errorHandlers.indexOf(fn);
+                if (index >= 0) router.errorHandlers.splice(index, 1);
+            };
+        };
+        router.getRoutes = function () {
+            return router.routes.slice().sort((a, b) => a.depth - b.depth || a.order - b.order);
+        };
+        router.hasRoute = function (name) { return router.routeMap.has(String(name)); };
+        router.removeRoute = function (nameOrRecord) {
+            const record = typeof nameOrRecord === 'string'
+                ? router.routeMap.get(nameOrRecord)
+                : nameOrRecord;
+            if (!record) return false;
+            const remove = function (item) {
+                for (const child of item.children.slice()) remove(child);
+                const index = router.routes.indexOf(item);
+                if (index >= 0) router.routes.splice(index, 1);
+                if (item.name && router.routeMap.get(item.name) === item) router.routeMap.delete(item.name);
+                if (item.parent) {
+                    const childIndex = item.parent.children.indexOf(item);
+                    if (childIndex >= 0) item.parent.children.splice(childIndex, 1);
+                }
+            };
+            remove(record);
+            if (router._notFound === record) router._notFound = null;
+            return true;
+        };
+        router.addRoute = function (parentOrRoute, maybeRoute) {
+            let parent = null;
+            let config = parentOrRoute;
+            if (maybeRoute !== undefined) {
+                parent = typeof parentOrRoute === 'string'
+                    ? router.routeMap.get(parentOrRoute) || null
+                    : parentOrRoute || null;
+                config = maybeRoute;
+            }
+            if (!config) return function () {};
+            const record = addRouteRecord(router, config, parent);
+            return function () { router.removeRoute(record); };
+        };
+        router.setNotFound = function (value) {
+            if (router._notFound) router.removeRoute(router._notFound);
+            if (!value) return router;
+            let config;
+            if (value && typeof value === 'object'
+                && (value.path != null || value.component != null || value.redirect != null)) {
+                config = Object.assign({}, value);
+                if (config.path == null || config.path === '') config.path = '/:pathMatch(.*)*';
+                if (config.name == null) config.name = 'pulse-not-found';
+            } else {
+                config = {
+                    path: '/:pathMatch(.*)*',
+                    name: 'pulse-not-found',
+                    component: value
+                };
+            }
+            const record = addRouteRecord(router, config, null);
+            record.isNotFound = true;
+            router._notFound = record;
+            return router;
+        };
+        router.link = function (location, linkOptions) {
+            linkOptions = linkOptions || {};
+            const target = router.resolve(location);
+            const exact = linkOptions.exact === true;
+            const active = router.isActive(location, exact);
+            const classes = [];
+            if (active && linkOptions.activeClass !== false) {
+                classes.push(linkOptions.activeClass || 'router-link-active');
+            }
+            if (exact && active && linkOptions.exactActiveClass !== false) {
+                classes.push(linkOptions.exactActiveClass || 'router-link-exact-active');
+            }
+            return {
+                href: target.href,
+                class: classes.join(' '),
+                'aria-current': exact && active ? (linkOptions.ariaCurrentValue || 'page') : null
+            };
+        };
+
+        function addRouteRecord(routerObject, config, parent) {
+            const record = {
+                id: ++routeUid,
+                order: ++routeUid,
+                path: config.path == null ? '' : String(config.path),
+                name: config.name != null ? String(config.name) : null,
+                component: config.component || null,
+                components: config.components || null,
+                redirect: config.redirect,
+                beforeEnter: config.beforeEnter
+                    ? (Array.isArray(config.beforeEnter) ? config.beforeEnter.slice() : [config.beforeEnter])
+                    : null,
+                meta: config.meta && typeof config.meta === 'object' ? config.meta : {},
+                props: config.props,
+                parent: parent || null,
+                children: [],
+                _config: config
+            };
+            record.fullPath = joinRoutePath(parent ? parent.fullPath : '', record.path);
+            record.match = compileRoutePattern(record.fullPath, config.sensitive === true);
+            record.matched = parent ? parent.matched.concat(record) : [record];
+            record.depth = parent ? parent.depth + 1 : 0;
+            if (parent) parent.children.push(record);
+            if (record.name) {
+                if (routerObject.routeMap.has(record.name)) {
+                    reportError('router: дубликат имени маршрута: ' + record.name, 'router', null);
+                }
+                routerObject.routeMap.set(record.name, record);
+            }
+            routerObject.routes.push(record);
+            if (config.children && config.children.length) {
+                for (const child of config.children) addRouteRecord(routerObject, child, record);
+            }
+            return record;
+        }
+
+        /* Начальные маршруты и guard-ы. */
+        for (const guard of (Array.isArray(options.beforeEach) ? options.beforeEach : (options.beforeEach ? [options.beforeEach] : []))) {
+            router.beforeEach(guard);
+        }
+        for (const guard of (Array.isArray(options.beforeResolve) ? options.beforeResolve : (options.beforeResolve ? [options.beforeResolve] : []))) {
+            router.beforeResolve(guard);
+        }
+        for (const hook of (Array.isArray(options.afterEach) ? options.afterEach : (options.afterEach ? [options.afterEach] : []))) {
+            router.afterEach(hook);
+        }
+        if (options.routes) {
+            for (const route of options.routes) addRouteRecord(router, route, null);
+        }
+        if (options.notFound) router.setNotFound(options.notFound);
+        return router;
+    }
+
+    /* ---------- router-view ---------- */
+    function ensureRouteComponent(app, record) {
+        if (!record._registered) record._registered = new Map();
+        if (record._registered.has(app.id)) return record._registered.get(app.id);
+        let source = record.component;
+        if (typeof source === 'string') {
+            if (app.components.has(source.toLowerCase())) source = app.components.get(source.toLowerCase()).def;
+            else source = { $html: source };
+        }
+        if (!source || typeof source !== 'object') {
+            reportError('router: у маршрута нет компонента: ' + (record.fullPath || record.path), 'router', null);
+            source = { $html: '<div></div>' };
+        }
+        const tag = 'pulse-route-' + record.id + '-' + app.id;
+        const definition = Object.assign({}, source, { $name: tag });
+        app.component(tag, definition);
+        record._registered.set(app.id, tag);
+        return tag;
+    }
+    function mountRouterView(router, node, scope, bag, options) {
+        options = options || {};
+        const app = options.app || defaultApplication();
+        const provides = options.provides || app.provides;
+        const depth = Number(provides && provides.__pulseRouteDepth) || 0;
+        const fragment = document.createDocumentFragment();
+        const placeholder = document.createComment('router-view');
+        fragment.appendChild(placeholder);
+        let childBag = null;
+        let nodes = [];
+        function cleanup() {
+            if (childBag) { disposeBag(childBag); childBag = null; }
+            removeNodes(nodes);
+            nodes = [];
+            if (depth === 0) router._viewRoots.delete(0);
+        }
+        effect(function () {
+            const route = router.state.route;
+            if (!route) { cleanup(); return; }
+            let index = depth;
+            while (index < route.matched.length && !route.matched[index].component) index++;
+            const record = route.matched[index];
+            if (!record) { cleanup(); return; }
+            cleanup();
+            childBag = [];
+            const tag = ensureRouteComponent(app, record);
+            const routeScope = makeScope(scope, app);
+            try {
+                Object.defineProperty(routeScope, '$route', { value: route, enumerable: false });
+                Object.defineProperty(routeScope, '$router', { value: router, enumerable: false });
+                Object.defineProperty(routeScope, '$params', { value: route.params, enumerable: false });
+                Object.defineProperty(routeScope, '$query', { value: route.query, enumerable: false });
+            } catch (_) { /* ignore */ }
+            const childProvides = Object.create(provides || null);
+            childProvides.__pulseRouteDepth = index + 1;
+            childProvides.$route = route;
+            childProvides.$router = router;
+            childProvides.$params = route.params;
+            childProvides.$query = route.query;
+            const element = document.createElement(tag);
+            const childOptions = Object.assign({}, options, {
+                provides: childProvides,
+                inPlace: false,
+                replaceIn: null
+            });
+            const mounted = mountComponent(element, routeScope, childBag, childOptions);
+            nodes = toNodeArray(mounted);
+            insertBeforeNodes(nodes, placeholder);
+            if (depth === 0) router._viewRoots.set(0, nodes[0] || null);
+        }, bag, { owner: options.component || null, label: 'router-view' });
+        bag.push(cleanup);
+        return fragment;
+    }
+
+    /* ---------- router-link ---------- */
+    function createRouterLinkDefinition(router) {
+        const definition = {
+            $name: 'router-link',
+            $props: {
+                to: { required: true },
+                replace: { default: false },
+                activeClass: { default: 'router-link-active' },
+                exactActiveClass: { default: 'router-link-exact-active' },
+                ariaCurrentValue: { default: 'page' }
+            },
+            $inject: ['$router'],
+            $computed: {
+                href() {
+                    return this.$router.resolve(this.$props.to).href;
+                },
+                isActive() {
+                    return this.$router.isActive(this.$props.to, false);
+                },
+                isExactActive() {
+                    return this.$router.isActive(this.$props.to, true);
+                },
+                classes() {
+                    const out = {};
+                    const active = this.$props.activeClass;
+                    const exact = this.$props.exactActiveClass;
+                    if (active) out[active] = this.isActive;
+                    if (exact) out[exact] = this.isExactActive;
+                    return out;
+                },
+                ariaCurrent() {
+                    return this.isExactActive ? (this.$props.ariaCurrentValue || 'page') : null;
+                }
+            },
+            $html: '<a data-attr-href="href" data-attr-aria-current="ariaCurrent" data-class="classes" data-click="navigate"><slot></slot></a>',
+            navigate(event) {
+                if (event) {
+                    if (event.defaultPrevented || event.button > 0
+                        || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                    const target = event.currentTarget && event.currentTarget.getAttribute
+                        ? event.currentTarget.getAttribute('target')
+                        : null;
+                    if (target && target !== '_self') return;
+                }
+                const to = this.$props.to;
+                if (typeof to === 'string' && /^(?:[a-z]+:)?\/\//i.test(to)) {
+                    if (typeof window !== 'undefined' && to.indexOf(window.location.origin) !== 0) return;
+                }
+                if (event) event.preventDefault();
+                const action = this.$props.replace ? this.$router.replace(to) : this.$router.push(to);
+                if (action && typeof action.catch === 'function') {
+                    action.catch(err => reportError(err, 'router-link', null));
+                }
+            }
+        };
+        return definition;
+    }
+
+    function isNavigationFailure(failure, type) {
+        if (!failure || failure._isNavigationFailure !== true) return false;
+        if (type === undefined) return true;
+        if (typeof type === 'number') return failure.code === type;
+        return failure.type === type;
+    }
+    function useRouter(app, router) {
+        return router.install(app || defaultApplication());
+    }
+
     /* ---------- Экспорт ---------- */
     defaultApp = createApp();
     defaultApp.config = config;
@@ -3262,6 +5744,25 @@
         readonly,
         register,
         registerGlobals,
+        createRouter,
+        createWebHistory,
+        createWebHashHistory,
+        createMemoryHistory,
+        useRouter,
+        isNavigationFailure,
+        NavigationFailureType,
+        a11y,
+        styles,
+        get pulsar() { return styles.library; },
+        router: {
+            createRouter,
+            createWebHistory,
+            createWebHashHistory,
+            createMemoryHistory,
+            useRouter,
+            isNavigationFailure,
+            NavigationFailureType
+        },
         get refs() { return defaultApp ? defaultApp.refs : {}; },
         get app() { return defaultApplication(); }
     };
