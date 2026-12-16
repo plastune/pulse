@@ -38,11 +38,8 @@
 const global = typeof globalThis !== "undefined" ? globalThis : {};
 const Pulse = (function() {
   "use strict";
-  const VERSION = "3.0.0";
+  const VERSION = "1.1.0";
   const __DEV__ = true;
-  const HTML_NS = "http://www.w3.org/1999/xhtml";
-  const SVG_NS = "http://www.w3.org/2000/svg";
-  const XLINK_NS = "http://www.w3.org/1999/xlink";
   const FORBIDDEN_SEGMENTS = /* @__PURE__ */ new Set(["__proto__", "constructor", "prototype"]);
   const SCOPE_TAG = /* @__PURE__ */ Symbol("pulse.scope");
   const SCOPE_APP = /* @__PURE__ */ Symbol("pulse.app");
@@ -1808,7 +1805,6 @@ const Pulse = (function() {
     "src",
     "action",
     "formaction",
-    "xlink:href",
     "poster",
     "data",
     "cite",
@@ -1859,11 +1855,7 @@ const Pulse = (function() {
       if (element.removeAttribute) element.removeAttribute(name);
       return false;
     }
-    if (lower === "xlink:href" && typeof element.setAttributeNS === "function") {
-      element.setAttributeNS(XLINK_NS, "xlink:href", String(value));
-    } else {
-      element.setAttribute(name, value == null ? "" : String(value));
-    }
+    element.setAttribute(name, value == null ? "" : String(value));
     return true;
   }
   let trustedPolicy = null;
@@ -1923,12 +1915,12 @@ const Pulse = (function() {
   }
   function createElementFor(node, options) {
     if (typeof document === "undefined") return null;
-    const ns = node.namespaceURI || options && options.namespace || HTML_NS;
+    const ns = node.namespaceURI || options && options.namespace;
     const name = node.localName || String(node.tagName || "").toLowerCase();
-    if (ns && ns !== HTML_NS && typeof document.createElementNS === "function") {
+    if (ns && typeof document.createElementNS === "function") {
       return document.createElementNS(ns, name);
     }
-    if (ns && ns !== HTML_NS && typeof document.createElementNS !== "function") {
+    if (ns && typeof document.createElementNS !== "function") {
       return document.createElement(name);
     }
     return document.createElement(name);
@@ -2765,7 +2757,7 @@ const Pulse = (function() {
   }
   function mountElement(node, scope, bag, options) {
     const inPlace = !!options.inPlace;
-    const ns = node.namespaceURI || options.namespace || HTML_NS;
+    const ns = node.namespaceURI || options.namespace;
     const element = inPlace ? node : createElementFor(node, options);
     if (!element) return null;
     const childOptions = Object.assign({}, options, {

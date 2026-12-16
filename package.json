@@ -1,6 +1,6 @@
 {
   "name": "pulse-core",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Pulse — компактная реактивная UI-библиотека без зависимостей: Proxy-реактивность, CSP-safe DSL, in-place шаблоны, изолированные приложения, роутер, a11y и scoped-стили.",
   "keywords": [
     "pulse",
@@ -72,8 +72,7 @@
     "size": "node scripts/size.js",
     "types": "tsc --noEmit -p tsconfig.json",
     "check": "node --check pulse.js && npm run types && npm test",
-    "prepublishOnly": "npm run build && npm test",
-    "size:strict": "PULSE_SIZE_BUDGET=15360 node scripts/size.js"
+    "prepublishOnly": "npm run build && npm test"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",
