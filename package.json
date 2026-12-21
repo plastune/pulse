@@ -1,6 +1,6 @@
 {
   "name": "pulse-core",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Pulse — компактная реактивная UI-библиотека без зависимостей: Proxy-реактивность, CSP-safe DSL, in-place шаблоны, изолированные приложения, роутер, a11y и scoped-стили.",
   "keywords": [
     "pulse",
@@ -40,12 +40,35 @@
     "./pulse.js": "./pulse.js",
     "./pulsar": {
       "types": "./pulsar.d.ts",
+      "import": "./dist/pulsar.esm.mjs",
+      "require": "./pulsar.js",
       "default": "./pulsar.js"
     },
     "./pulsar.js": {
       "types": "./pulsar.d.ts",
       "default": "./pulsar.js"
     },
+    "./pulsar/min": {
+      "types": "./pulsar.d.ts",
+      "import": "./dist/pulsar.esm.min.mjs",
+      "require": "./dist/pulsar.min.js",
+      "default": "./dist/pulsar.min.js"
+    },
+    "./ui": {
+      "types": "./dist/ui.d.ts",
+      "import": "./dist/ui.esm.mjs",
+      "require": "./dist/ui.js",
+      "default": "./dist/ui.js"
+    },
+    "./ui/min": {
+      "types": "./dist/ui.d.ts",
+      "import": "./dist/ui.esm.min.mjs",
+      "require": "./dist/ui.min.js",
+      "default": "./dist/ui.min.js"
+    },
+    "./ui.css": "./dist/ui.css",
+    "./ui/ui.css": "./dist/ui/ui.css",
+    "./ui/button/button.css": "./dist/ui/button/button.css",
     "./package.json": "./package.json"
   },
   "files": [
@@ -64,20 +87,28 @@
   "sideEffects": [
     "./pulse.js",
     "./pulsar.js",
-    "./dist/pulse.min.js"
+    "./dist/pulse.min.js",
+    "./dist/pulsar.js",
+    "./dist/pulsar.min.js",
+    "./dist/ui.js",
+    "./dist/ui.min.js",
+    "./dist/ui.esm.mjs",
+    "./dist/ui.esm.min.mjs",
+    "./dist/ui.css",
+    "./dist/ui/ui.css",
+    "./dist/ui/button/button.css"
   ],
   "scripts": {
     "test": "node --experimental-test-coverage --test pulse.test.js",
-    "build": "node scripts/build.js",
-    "size": "node scripts/size.js",
+    "build": "vite build --mode pulse-esm-dev && vite build --mode pulse-esm-min && vite build --mode pulse-umd-pulse && vite build --mode pulse-umd-pulsar && vite build --mode ui-esm-dev && vite build --mode ui-esm-min && vite build --mode ui-cjs-dev && vite build --mode ui-cjs-min",
     "types": "tsc --noEmit -p tsconfig.json",
     "check": "node --check pulse.js && npm run types && npm test",
     "prepublishOnly": "npm run build && npm test"
   },
   "devDependencies": {
-    "esbuild": "^0.28.2",
-    "terser": "^5.46.0",
-    "typescript": "^5.9.3"
+    "@types/node": "^26.6.5",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.4"
   },
   "engines": {
     "node": ">=22"

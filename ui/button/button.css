@@ -1,0 +1,122 @@
+/* ============ Базовый button ============ */
+.button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    box-sizing: border-box;
+    border: 1px solid transparent;
+    border-radius: var(--ui-border-radius-m);
+    font-family: var(--ui-font-family-sans);
+    font-weight: 500;
+    line-height: 1;
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+    text-decoration: none;
+    transition: background-color .15s, border-color .15s, color .15s, box-shadow .15s;
+    outline: none;
+}
+.button:focus-visible { box-shadow: 0 0 0 2px var(--ui-color-base-selection); }
+
+/* ---- размеры ---- */
+.button_size_xs { height: 24px; padding: 0 8px;  font-size: 12px; }
+.button_size_s  { height: 28px; padding: 0 12px; font-size: 13px; }
+.button_size_m  { height: 36px; padding: 0 16px; font-size: 14px; }
+.button_size_l  { height: 44px; padding: 0 20px; font-size: 16px; }
+.button_size_xl { height: 52px; padding: 0 24px; font-size: 18px; }
+
+/* ---- pin ---- */
+.button_pin_circle { border-radius: 50%; padding: 0; aspect-ratio: 1; }
+.button_pin_round  { border-radius: 9999px; }
+
+/* ---- view ---- */
+.button_view_action            { background: var(--ui-color-base-brand); color: var(--ui-color-text-primary); }
+.button_view_action:hover      { background: var(--ui-color-base-brand-hover); }
+.button_view_action:active     { background: var(--ui-color-base-brand-hover); }
+
+.button_view_normal            { background: #f5f5f5; color: var(--ui-color-text-primary); }
+.button_view_normal:hover      { background: #ebebeb; }
+.button_view_normal:active     { background: #e0e0e0; }
+
+.button_view_raised            { background: var(--ui-color-text-light-primary); color: var(--ui-color-text-primary); box-shadow: 0 2px 8px rgba(0,0,0,.12); }
+.button_view_raised:hover      { box-shadow: 0 4px 12px rgba(0,0,0,.18); }
+
+.button_view_outlined              { background: transparent; border-color: var(--ui-color-base-generic); color: var(--ui-color-text-primary); }
+.button_view_outlined:hover        { border-color: var(--ui-color-base-generic-hover); background: rgba(0,0,0,.03); }
+.button_view_outlined-action       { background: transparent; border-color: var(--ui-color-base-brand); color: var(--ui-color-text-primary); }
+.button_view_outlined-action:hover { background: rgba(255,219,77,.1); }
+.button_view_outlined-info         { background: transparent; border-color: var(--ui-color-base-info-heavy); color: var(--ui-color-base-info-heavy); }
+.button_view_outlined-info:hover   { background: rgba(24,144,255,.08); }
+.button_view_outlined-success      { background: transparent; border-color: var(--ui-color-base-success-heavy); color: var(--ui-color-base-success-heavy); }
+.button_view_outlined-success:hover{ background: rgba(82,196,26,.08); }
+.button_view_outlined-warning      { background: transparent; border-color: var(--ui-color-base-warning-heavy); color: var(--ui-color-base-warning-heavy); }
+.button_view_outlined-warning:hover{ background: rgba(250,173,20,.08); }
+.button_view_outlined-danger       { background: transparent; border-color: var(--ui-color-base-danger-heavy); color: var(--ui-color-base-danger-heavy); }
+.button_view_outlined-danger:hover { background: rgba(255,77,79,.08); }
+.button_view_outlined-utility      { background: transparent; border-color: var(--ui-color-base-utility-heavy); color: var(--ui-color-base-utility-heavy); }
+.button_view_outlined-utility:hover{ background: rgba(114,46,209,.08); }
+
+.button_view_flat                  { background: transparent; color: var(--ui-color-text-primary); }
+.button_view_flat:hover            { background: rgba(0,0,0,.05); }
+.button_view_flat-secondary        { background: transparent; color: var(--ui-color-text-secondary); }
+.button_view_flat-secondary:hover  { background: rgba(0,0,0,.05); }
+.button_view_flat-action           { background: transparent; color: var(--ui-color-text-primary); }
+.button_view_flat-action:hover     { background: rgba(255,219,77,.15); }
+.button_view_flat-info             { background: transparent; color: var(--ui-color-base-info-heavy); }
+.button_view_flat-info:hover       { background: rgba(24,144,255,.08); }
+.button_view_flat-success          { background: transparent; color: var(--ui-color-base-success-heavy); }
+.button_view_flat-success:hover    { background: rgba(82,196,26,.08); }
+.button_view_flat-warning          { background: transparent; color: var(--ui-color-base-warning-heavy); }
+.button_view_flat-warning:hover    { background: rgba(250,173,20,.08); }
+.button_view_flat-danger           { background: transparent; color: var(--ui-color-base-danger-heavy); }
+.button_view_flat-danger:hover     { background: rgba(255,77,79,.08); }
+.button_view_flat-utility          { background: transparent; color: var(--ui-color-base-utility-heavy); }
+.button_view_flat-utility:hover    { background: rgba(114,46,209,.08); }
+
+.button_view_contrast              { background: var(--ui-color-base-contrast); color: var(--ui-color-text-light-primary); }
+.button_view_contrast:hover        { background: #333; }
+.button_view_contrast-inverted     { background: var(--ui-color-text-light-primary); color: var(--ui-color-text-primary); border-color: var(--ui-color-base-contrast); }
+.button_view_contrast-inverted:hover { background: #f0f0f0; }
+.button_view_contrast-light        { background: var(--ui-color-text-light-primary); color: var(--ui-color-text-primary); border-color: var(--ui-color-base-generic); }
+.button_view_contrast-light:hover  { background: #f5f5f5; }
+.button_view_contrast-dark         { background: var(--ui-color-base-contrast); color: var(--ui-color-text-light-primary); }
+.button_view_contrast-dark:hover   { background: #333; }
+
+/* ---- selected ---- */
+.button_selected { box-shadow: inset 0 0 0 2px currentColor; }
+
+/* ---- disabled ---- */
+.button:disabled,
+.button_disabled {
+    opacity: .5;
+    cursor: not-allowed;
+}
+.button_disabled[href] { pointer-events: none; }
+
+/* ---- loading ---- */
+.button_loading { pointer-events: none; position: relative; }
+.button_loading .button__content { opacity: 0; }
+.button_loading::after {
+    content: '';
+    position: absolute; inset: 0; margin: auto;
+    width: 16px; height: 16px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: button-spin .6s linear infinite;
+}
+@keyframes button-spin { to { transform: rotate(360deg); } }
+
+/* ---- width ---- */
+.button_width_auto { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.button_width_max  { width: 100%; }
+
+/* ---- onlyIcon ---- */
+.button_only-icon { padding: 0; width: auto; aspect-ratio: 1; }
+
+/* ---- иконки ---- */
+.button__icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.button__icon svg { width: 1em; height: 1em; display: block; }
+
+        

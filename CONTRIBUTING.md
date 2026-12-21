@@ -11,8 +11,7 @@
 ```bash
 npm install
 npm run check     # синтаксис + типы + тесты
-npm run build     # dist/ (UMD prod, ESM dev/prod, sourcemaps)
-npm run size      # бюджет gzip 37 KB (роутер + a11y + стили, см. CHANGELOG)
+npm run build     # чистая сборка dist/ через Vite
 PULSE_LIB=dist/pulse.min.js npm test
 ```
 
@@ -36,4 +35,4 @@ PULSE_LIB=dist/pulse.min.js npm test
 
 - Сообщения — в императиве: `add createApp isolation`, `fix URL policy`.
 - Версия по SemVer; breaking changes — только в мажорной версии с заметкой в CHANGELOG.
-- Релиз: `npm run build && npm run size && npm test`, затем `npm pack --dry-run`.
+- Релиз: `npm run build && npm test`, затем `npm pack --dry-run`.

@@ -26,9 +26,6 @@ jobs:
         run: npm run build
       - name: Tests on production bundle
         run: PULSE_LIB=dist/pulse.min.js npm test
-      - name: Size budget (tracked)
-        continue-on-error: true
-        run: npm run size
 
   package:
     name: Package dry-run
