@@ -518,7 +518,8 @@ function installGlobals() {
 const LIB_PATH = process.env.PULSE_LIB
     ? path.resolve(__dirname, process.env.PULSE_LIB)
     : path.resolve(__dirname, '.', 'pulse.js');
-const PULSAR_PATH = path.resolve(__dirname, '.', 'pulsar.js');
+const LIB_DIR = path.dirname(LIB_PATH);
+const PULSAR_PATH = path.resolve(LIB_DIR, 'pulsar.js');
 try { require.resolve(LIB_PATH); } catch (_) {
     console.error('\n[test] Не найден pulse.js по пути:', LIB_PATH, '\n');
     throw _;

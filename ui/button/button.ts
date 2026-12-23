@@ -1,16 +1,10 @@
 import Pulse from "../../pulse.js";
 import uiCss from "../ui.css?raw";
-import buttonHtml from "./button.html?raw";
+import template from "./button.html?raw";
 import buttonCss from "./button.css?raw";
 
 Pulse.styles.inject(uiCss, { key: 'ui-base' });
 Pulse.styles.inject(buttonCss, { key: 'ui-button' });
-const icons: Record<string, string> = {
-    plus:  '<svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></svg>',
-    trash: '<svg viewBox="0 0 16 16"><path d="M3 5h10M5 5V3h6v2M6 8v5M10 8v5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/></svg>',
-    arrow: '<svg viewBox="0 0 16 16"><path d="M4 8h8M8 4l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>',
-    check: '<svg viewBox="0 0 16 16"><path d="M3 8.5l3.5 3.5 6.5-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>'
-};
 
 export const button = Pulse.component({
     $name: 'ui-button',
@@ -50,14 +44,14 @@ export const button = Pulse.component({
         ariaLabelAttr(this: any) { return this.$props.ariaLabel || null; },
         startIconHtml(this: any) {
             const v = this.$props.startIcon;
-            return v ? (icons[v] || v) : '';
+            return v ? v : '';
         },
         endIconHtml(this: any) {
             const v = this.$props.endIcon;
-            return v ? (icons[v] || v) : '';
+            return v ? v : '';
         },
         iconStyle(this: any) {
-            const s = ({ xs: 12, s: 14, m: 16, l: 18, xl: 20 })[this.$props.size] || 16;
+            const s = ({ xs: 12, s: 14, m: 16, l: 18, xl: 20, xxl: 24 })[this.$props.size] || 16;
             return { width: s + 'px', height: s + 'px' };
         }
     },
@@ -69,6 +63,6 @@ export const button = Pulse.component({
         }
     },
 
-    $html: buttonHtml
+    $html: template
 });
 

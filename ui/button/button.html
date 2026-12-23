@@ -7,7 +7,7 @@
   data-attr-aria-label="ariaLabelAttr"
   data-on-click="handleLinkClick:$event"
 >
-  <span data-if="startIconHtml" class="button__icon" data-html="startIconHtml" data-style="iconStyle"></span>
+  <ui-icon data-if="startIconHtml" class="button__icon" data-html="startIconHtml" data-style="iconStyle"></ui-icon>
   <span data-if-not="$props.onlyIcon" class="button__content"><slot></slot></span>
   <span data-if="endIconHtml" class="button__icon" data-html="endIconHtml" data-style="iconStyle"></span>
 </a>
@@ -19,7 +19,7 @@
   data-attr-disabled="disabledAttr"
   data-attr-aria-label="ariaLabelAttr"
 >
-  <span data-if="startIconHtml" class="button__icon" data-html="startIconHtml" data-style="iconStyle"></span>
+  <ui-icon data-if="startIconHtml" class="button__icon" data-html="startIconHtml" data-style="iconStyle"></ui-icon>
   <span data-if-not="$props.onlyIcon" class="button__content"><slot></slot></span>
   <span data-if="endIconHtml" class="button__icon" data-html="endIconHtml" data-style="iconStyle"></span>
 </button>

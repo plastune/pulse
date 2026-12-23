@@ -149,7 +149,8 @@ function packageAssetsPlugin() {
                 type: 'asset',
                 fileName: 'ui.d.ts',
                 source: "import Pulse = require('../pulse');\n\n" +
-                    'export declare const button: Pulse.ComponentDefinition;\n'
+                    'export declare const button: Pulse.ComponentDefinition;\n' +
+                    'export declare const icon: Pulse.ComponentDefinition;\n'
             });
         }
     };
@@ -233,15 +234,13 @@ const TARGETS = {
         externalPulse: '../pulse.js'
     },
     'ui-cjs-min': {
-        entries: { ui: 'ui/index.ts' },
+        entries: { 'ui.min': 'ui/index.ts' },
         formats: ['cjs'],
         target: 'es2020',
         minify: true,
         externalPulse: './pulse.min.js'
     }
 };
-
-const BUILD_TARGETS = Object.keys(TARGETS);
 
 function createTargetConfig(targetName) {
     const target = TARGETS[targetName];
@@ -299,4 +298,3 @@ function config({ mode }) {
 }
 
 module.exports = config;
-module.exports.BUILD_TARGETS = BUILD_TARGETS;

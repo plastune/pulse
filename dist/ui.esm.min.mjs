@@ -1,4 +1,4 @@
-import e from"./pulse.esm.min.mjs";e.styles.inject(`.ui-root {
+import e from"./pulse.esm.min.mjs";var t=`.ui-root {
     --ui-border-radius-xs: 3px;
     --ui-border-radius-s: 5px;
     --ui-border-radius-m: 6px;
@@ -982,7 +982,7 @@ import e from"./pulse.esm.min.mjs";e.styles.inject(`.ui-root {
     --ui-color-scroll-corner: var(--ui-color-private-white-150);
     --ui-color-infographics-axis: var(--ui-color-private-white-150-solid);
     --ui-color-infographics-tooltip-bg: var(--ui-color-private-white-opaque-150);
-}`,{key:`ui-base`}),e.styles.inject(`/* ============ Базовый button ============ */
+}`;e.styles.inject(t,{key:`ui-base`}),e.styles.inject(`/* ============ Базовый button ============ */
 .button {
     display: inline-flex;
     align-items: center;
@@ -1103,7 +1103,7 @@ import e from"./pulse.esm.min.mjs";e.styles.inject(`.ui-root {
 .button__icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .button__icon svg { width: 1em; height: 1em; display: block; }
 
-        `,{key:`ui-button`});var t={plus:`<svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></svg>`,trash:`<svg viewBox="0 0 16 16"><path d="M3 5h10M5 5V3h6v2M6 8v5M10 8v5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/></svg>`,arrow:`<svg viewBox="0 0 16 16"><path d="M4 8h8M8 4l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`,check:`<svg viewBox="0 0 16 16"><path d="M3 8.5l3.5 3.5 6.5-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`},n=e.component({$name:`ui-button`,$props:{view:{type:String,default:`normal`},size:{type:String,default:`m`},pin:{type:String,default:``},selected:{type:Boolean,default:!1},disabled:{type:Boolean,default:!1},loading:{type:Boolean,default:!1},width:{type:String,default:``},onlyIcon:{type:Boolean,default:!1},href:{type:String,default:``},target:{type:String,default:``},startIcon:{type:String,default:``},endIcon:{type:String,default:``},ariaLabel:{type:String,default:``}},$computed:{btnClass(){let e=this.$props,t=[`button`];return t.push(`button_view_`+(e.view||`normal`)),t.push(`button_size_`+(e.size||`m`)),e.pin&&t.push(`button_pin_`+e.pin),e.selected&&t.push(`button_selected`),e.loading&&t.push(`button_loading`),(e.disabled||e.loading)&&t.push(`button_disabled`),e.width&&t.push(`button_width_`+e.width),e.onlyIcon&&t.push(`button_only-icon`),t.join(` `)},isLink(){return!!this.$props.href},hrefAttr(){return this.$props.href||null},targetAttr(){return this.$props.target||null},disabledAttr(){return this.$props.disabled||this.$props.loading?!0:null},ariaLabelAttr(){return this.$props.ariaLabel||null},startIconHtml(){let e=this.$props.startIcon;return e?t[e]||e:``},endIconHtml(){let e=this.$props.endIcon;return e?t[e]||e:``},iconStyle(){let e={xs:12,s:14,m:16,l:18,xl:20}[this.$props.size]||16;return{width:e+`px`,height:e+`px`}}},handleLinkClick(e){(this.$props.disabled||this.$props.loading)&&(e.preventDefault(),e.stopPropagation())},$html:`<a
+        `,{key:`ui-button`});var n=e.component({$name:`ui-button`,$props:{view:{type:String,default:`normal`},size:{type:String,default:`m`},pin:{type:String,default:``},selected:{type:Boolean,default:!1},disabled:{type:Boolean,default:!1},loading:{type:Boolean,default:!1},width:{type:String,default:``},onlyIcon:{type:Boolean,default:!1},href:{type:String,default:``},target:{type:String,default:``},startIcon:{type:String,default:``},endIcon:{type:String,default:``},ariaLabel:{type:String,default:``}},$computed:{btnClass(){let e=this.$props,t=[`button`];return t.push(`button_view_`+(e.view||`normal`)),t.push(`button_size_`+(e.size||`m`)),e.pin&&t.push(`button_pin_`+e.pin),e.selected&&t.push(`button_selected`),e.loading&&t.push(`button_loading`),(e.disabled||e.loading)&&t.push(`button_disabled`),e.width&&t.push(`button_width_`+e.width),e.onlyIcon&&t.push(`button_only-icon`),t.join(` `)},isLink(){return!!this.$props.href},hrefAttr(){return this.$props.href||null},targetAttr(){return this.$props.target||null},disabledAttr(){return this.$props.disabled||this.$props.loading?!0:null},ariaLabelAttr(){return this.$props.ariaLabel||null},startIconHtml(){return this.$props.startIcon||``},endIconHtml(){return this.$props.endIcon||``},iconStyle(){let e={xs:12,s:14,m:16,l:18,xl:20,xxl:24}[this.$props.size]||16;return{width:e+`px`,height:e+`px`}}},handleLinkClick(e){(this.$props.disabled||this.$props.loading)&&(e.preventDefault(),e.stopPropagation())},$html:`<a
   data-if="isLink"
   data-class="btnClass"
   data-attr-href="hrefAttr"
@@ -1112,7 +1112,7 @@ import e from"./pulse.esm.min.mjs";e.styles.inject(`.ui-root {
   data-attr-aria-label="ariaLabelAttr"
   data-on-click="handleLinkClick:$event"
 >
-  <span data-if="startIconHtml" class="button__icon" data-html="startIconHtml" data-style="iconStyle"></span>
+  <ui-icon data-if="startIconHtml" class="button__icon" data-html="startIconHtml" data-style="iconStyle"></ui-icon>
   <span data-if-not="$props.onlyIcon" class="button__content"><slot></slot></span>
   <span data-if="endIconHtml" class="button__icon" data-html="endIconHtml" data-style="iconStyle"></span>
 </a>
@@ -1124,9 +1124,9 @@ import e from"./pulse.esm.min.mjs";e.styles.inject(`.ui-root {
   data-attr-disabled="disabledAttr"
   data-attr-aria-label="ariaLabelAttr"
 >
-  <span data-if="startIconHtml" class="button__icon" data-html="startIconHtml" data-style="iconStyle"></span>
+  <ui-icon data-if="startIconHtml" class="button__icon" data-html="startIconHtml" data-style="iconStyle"></ui-icon>
   <span data-if-not="$props.onlyIcon" class="button__content"><slot></slot></span>
   <span data-if="endIconHtml" class="button__icon" data-html="endIconHtml" data-style="iconStyle"></span>
 </button>
-`});export{n as button};
+`});e.styles.inject(t,{key:`ui-base`});var r={plus:`<svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></svg>`,trash:`<svg viewBox="0 0 16 16"><path d="M3 5v10M5 5V3h6v2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/></svg>`,arrow:`<svg viewBox="0 0 16 16"><path d="M4 8h8M8 4l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`,check:`<svg viewBox="0 0 16 16"><path d="M3 8.5l3.5 3.5 6.5-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`},i=e.component({$name:`ui-icon`,$props:{data:{type:String,required:!0},width:{type:[Number,String]},height:{type:[Number,String]},size:{type:[Number,String]},fill:{type:String,default:`currentColor`},stroke:{type:String,default:`none`},color:{type:String,default:`currentColor`},className:{type:String,default:``},style:{type:Object,default:{}}},$computed:{classAttr(){return this.$props.className||``},iconData(){let e=this.$props.data;return e?r[e]||e:``},iconStyle(){let e=this.$props,t=e.size==null?{width:e.width==null?void 0:e.width,height:e.height==null?void 0:e.height}:{width:e.size,height:e.size};return{...t.width==null?{}:{width:String(t.width)},...t.height==null?{}:{height:String(t.height)},fill:e.fill,stroke:e.stroke,color:e.color,...e.style||{}}}},$html:`<span data-html="iconData" data-style="iconStyle" data-class="classAttr"></span>`});export{n as button,i as icon};
 //# sourceMappingURL=ui.esm.min.mjs.map
