@@ -84,6 +84,8 @@ var Pulse = (function() {
 	let activeApp = null;
 	/** Приложение по умолчанию: обслуживает обратно совместимый Pulse.* API. */
 	let defaultApp = null;
+	/** Глобальные компоненты: доступны всем приложениям, созданным через createApp(). */
+	const globalComponents = /* @__PURE__ */ new Map();
 	let currentOwner = null;
 	function normalizeError(err) {
 		if (err instanceof Error) return err;
@@ -2205,7 +2207,7 @@ var Pulse = (function() {
 		}
 		if (tag === "pulse-error-boundary") return mountErrorBoundary(node, scope, bag, opts);
 		const app = opts.app || defaultApp;
-		if (app && app.components.has(tag)) return mountComponent(node, scope, bag, opts);
+		if (app && lookupComponentEntry(app, tag)) return mountComponent(node, scope, bag, opts);
 		if (app && app.views && app.views.has(tag)) return app.views.get(tag)(node, scope, bag, opts);
 		return mountElement(node, scope, bag, opts);
 	}
@@ -2852,6 +2854,16 @@ var Pulse = (function() {
 		def.$memoEqual = typeof areEqual === "function" ? areEqual : true;
 		return def;
 	}
+	function normalizeComponentArgs(nameOrDef, maybeDef) {
+		if (typeof nameOrDef !== "string") return nameOrDef;
+		const def = maybeDef || {};
+		def.$name = nameOrDef;
+		return def;
+	}
+	function lookupComponentEntry(app, tag) {
+		if (app && app.components && app.components.has(tag)) return app.components.get(tag);
+		return globalComponents.get(tag) || null;
+	}
 	function createComponentEntry(def, cfg) {
 		if (!def || !def.$name) throw new TypeError("component() требует $name");
 		const tag = String(def.$name).toLowerCase();
@@ -3000,7 +3012,7 @@ var Pulse = (function() {
 	}
 	function mountComponent(node, parentScope, parentBag, options) {
 		const app = options.app || defaultApplication();
-		const entry = app.components.get(node.tagName.toLowerCase());
+		const entry = lookupComponentEntry(app, node.tagName.toLowerCase());
 		if (!entry) return mountElement(node, parentScope, parentBag, options);
 		const def = entry.def;
 		const inPlace = !!options.inPlace;
@@ -3288,11 +3300,7 @@ var Pulse = (function() {
 			plugins: /* @__PURE__ */ new Set()
 		};
 		app.component = function(nameOrDef, maybeDef) {
-			let def = nameOrDef;
-			if (typeof nameOrDef === "string") {
-				def = maybeDef || {};
-				def.$name = nameOrDef;
-			}
+			const def = normalizeComponentArgs(nameOrDef, maybeDef);
 			const entry = createComponentEntry(def, app.config);
 			app.components.set(entry.tag, entry);
 			return def;
@@ -3447,8 +3455,12 @@ var Pulse = (function() {
 		for (const record of [...app.mounts]) if (!host || record.host === host) unmountRecord(app, record);
 		return app;
 	}
-	function component(def) {
-		return defaultApplication().component(def);
+	function component(nameOrDef, maybeDef) {
+		const def = normalizeComponentArgs(nameOrDef, maybeDef);
+		const entry = createComponentEntry(def, defaultApplication().config);
+		globalComponents.set(entry.tag, entry);
+		if (defaultApp) defaultApp.components.set(entry.tag, entry);
+		return def;
 	}
 	function mount(rootEl) {
 		return mountApp(defaultApplication(), rootEl);
@@ -5831,7 +5843,8 @@ var Pulse = (function() {
 		if (record._registered.has(app.id)) return record._registered.get(app.id);
 		let source = record.component;
 		if (typeof source === "string") {
-			if (app.components.has(source.toLowerCase())) source = app.components.get(source.toLowerCase()).def;
+			const globalOrLocal = lookupComponentEntry(app, source.toLowerCase());
+			if (globalOrLocal) source = globalOrLocal.def;
 			else source = { $html: source };
 		}
 		if (!source || typeof source !== "object") {

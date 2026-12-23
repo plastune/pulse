@@ -1238,6 +1238,43 @@ describe('1.0 — изоляция приложений', () => {
         assert.ok(b.host.querySelector('input'));
     });
 
+    it('Pulse.component регистрирует компонент глобально для всех приложений', async () => {
+        const Pulse = loadPulse();
+        const appA = Pulse.createApp();
+        const appB = Pulse.createApp();
+        Pulse.component({
+            $name: 'x-global',
+            $html: '<i class="g">global</i>'
+        });
+        Pulse.component('x-global-named', {
+            $html: '<b class="gn">named</b>'
+        });
+
+        const a = mountIn(appA, Pulse, html('<div><x-global></x-global><x-global-named></x-global-named></div>'));
+        const b = mountIn(appB, Pulse, html('<div><x-global></x-global></div>'));
+        await Pulse.nextTick();
+        assert.equal(a.host.querySelector('.g').textContent, 'global');
+        assert.equal(a.host.querySelector('.gn').textContent, 'named');
+        assert.equal(b.host.querySelector('.g').textContent, 'global');
+
+        appB.component({
+            $name: 'x-global',
+            $html: '<i class="local">local</i>'
+        });
+        const b2 = mountIn(appB, Pulse, html('<div><x-global></x-global></div>'));
+        await Pulse.nextTick();
+        assert.equal(b2.host.querySelector('.local').textContent, 'local');
+        assert.equal(b2.host.querySelector('.g'), null, 'локальный компонент переопределяет глобальный только в своём приложении');
+
+        const a2 = mountIn(appA, Pulse, html('<div><x-global></x-global></div>'));
+        await Pulse.nextTick();
+        assert.equal(a2.host.querySelector('.g').textContent, 'global', 'переопределение в appB не влияет на appA');
+
+        appA.unmount();
+        appB.unmount();
+        await Pulse.nextTick();
+    });
+
     it('app.provide / app.use изолированы', async () => {
         const Pulse = loadPulse();
         const app = Pulse.createApp();

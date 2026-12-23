@@ -552,6 +552,8 @@ $computed: {
 
 ### Регистрация и шаблон
 
+`Pulse.component()` регистрирует компонент **глобально**: он доступен приложению по умолчанию и всем приложениям, созданным через `Pulse.createApp()`. Регистрация через `app.component()` остаётся локальной для конкретного приложения и перекрывает глобальный компонент с тем же именем. Поэтому UI-компоненты из `pulse-core/ui` достаточно один раз импортировать — повторно вызывать `app.component(button)` не нужно.
+
 ```js
 Pulse.component({
   $name: 'ui-counter',
@@ -965,6 +967,77 @@ app.register('userLink', id => ({ name: 'user', params: { id } }));
 ```
 
 `router.currentRoute.matched` содержит цепочку записей от корня к листу; глубина `<router-view>` определяется автоматически.
+
+### Разные шаблоны и layout-ы
+
+У каждого маршрута может быть собственный компонент со своим шаблоном, логикой и стилями. Например, форма входа, админка и публичная часть могут быть совершенно разными страницами:
+
+```js
+const routes = [
+  {
+    path: '/login',
+    name: 'login',
+    meta: { public: true, title: 'Вход' },
+    component: {
+      $name: 'page-login',
+      $html: '<section class="auth"><h1>Вход</h1><login-form></login-form></section>'
+    }
+  },
+  {
+    path: '/admin',
+    meta: { requiresAuth: true },
+    component: {
+      $name: 'admin-layout',
+      $html: '<div class="admin"><aside>...</aside><main><router-view></router-view></main></div>'
+    },
+    children: [
+      { path: '', name: 'admin-home', component: { $name: 'page-admin-home', $html: '<p>Обзор</p>' } },
+      { path: 'users', name: 'admin-users', component: { $name: 'page-admin-users', $html: '<p>Пользователи</p>' } }
+    ]
+  },
+  {
+    path: '/',
+    component: {
+      $name: 'public-layout',
+      $html: '<header>...</header><main><router-view></router-view></main><footer>...</footer>'
+    },
+    children: [
+      { path: '', name: 'home', component: { $name: 'page-home', $html: '<h1>Главная</h1>' } },
+      { path: 'about', name: 'about', component: { $name: 'page-about', $html: '<h1>О проекте</h1>' } }
+    ]
+  }
+];
+```
+
+`component` маршрута может быть:
+
+- объектом компонента с `$html` (как в примере выше);
+- зарегистрированным компонентом: `component: 'page-login'`;
+- импортированным компонентом: `component: LoginPage`;
+- ленивым импортом: `() => import('./pages/AdminPage.js')`;
+- строкой-шаблоном: если строка совпадает с именем зарегистрированного компонента, используется он, иначе строка трактуется как `$html`-шаблон. Явный вариант `component: { $html: htmlString }` предпочтительнее.
+
+В отличие от `data-html`, `$html`-шаблон маршрута компилируется роутером: внутри него работают компоненты, директивы и реактивные выражения.
+
+Шаблоны можно хранить в отдельных `.html`-файлах и подключать через Vite:
+
+```js
+import loginHtml from './pages/login.html?raw';
+
+{
+  path: '/login',
+  name: 'login',
+  component: { $name: 'page-login', $html: loginHtml }
+}
+```
+
+Для общих частей интерфейса используйте вложенные маршруты: родительский компонент — это layout, внутри которого есть собственный `<router-view>`. Так `/admin` и `/admin/users` получат общий сайдбар, а публичные страницы — общий хедер и футер. `meta` родителя (например, `requiresAuth`) наследуется дочерними маршрутами.
+
+Важные моменты:
+
+- Роутер клиентский: в `index.html` должен быть `<router-view></router-view>`, а отдельные `.html`-файлы — это шаблоны компонентов, а не отдельные документы. В history-режиме сервер должен отдавать `index.html` на все пути; для статического хостинга удобнее `createWebHashHistory()`.
+- При переходе текущий компонент маршрута размонтируется и монтируется заново (включая layout-компоненты), поэтому локальное состояние страницы сбрасывается. Общие данные и авторизацию храните в сторе.
+- Если набор доступных страниц меняется во время работы, используйте `router.addRoute()` / `router.removeRoute()`.
 
 ### Guards, redirect и 404
 
@@ -1519,13 +1592,22 @@ app.use(myPlugin);
 app.mount('#app1');
 ```
 
-Каждое приложение хранит собственные `components`, `globals`, `provides`, `refs`, `selectSyncs` и `config`. Два приложения на одной странице не видят компоненты и глобалы друг друга.
+Каждое приложение хранит собственные `components`, `globals`, `provides`, `refs`, `selectSyncs` и `config`. Два приложения на одной странице не видят локальные компоненты и глобалы друг друга.
+
+Глобальные компоненты, зарегистрированные через `Pulse.component()`, доступны всем приложениям, включая созданные после регистрации. Локальный `app.component()` перекрывает глобальный компонент только внутри своего приложения:
+
+```js
+import 'pulse-core/ui'; // ui-button и ui-icon зарегистрированы через Pulse.component() глобально
+
+const app = Pulse.createApp(); // app.component(button) уже не нужен
+app.mount('#app');
+```
 
 Методы приложения:
 
 | Метод | Назначение |
 |---|---|
-| `app.component(def)` / `app.component('x-tag', def)` | регистрация компонента |
+| `app.component(def)` / `app.component('x-tag', def)` | локальная регистрация компонента (перекрывает глобальный) |
 | `app.register(name, value)` | глобал DSL |
 | `app.registerGlobals({ ... })` | несколько глобалов сразу |
 | `app.provide(key, value)` / `app.use(plugin)` | provide/inject и плагины |
@@ -1870,7 +1952,7 @@ Pulse.shallowReactive(value)          // реактивность только �
 
 // Приложения
 Pulse.createApp(options)              // → app { component, register, mount, ... }
-Pulse.component(def)                  // компонент приложения по умолчанию
+Pulse.component(def)                  // глобальный компонент для всех приложений
 Pulse.mount(el?)                      // → запись { host, refs, nodes, ... }
 Pulse.unmount(target?)
 Pulse.refs                            // корневые data-ref
