@@ -1437,6 +1437,24 @@
         '[object Map]': new Set(['size', 'get', 'has', 'keys', 'values', 'entries', 'forEach']),
         '[object Set]': new Set(['size', 'has', 'values', 'keys', 'entries', 'forEach'])
     };
+    /* Свойства DOM-событий и элементов лежат на прототипах, поэтому
+       readSafeMember проверяет их по белому списку, а не только own-ключи. */
+    const EVENT_MEMBERS = new Set([
+        'type', 'detail', 'target', 'currentTarget', 'relatedTarget', 'key', 'code',
+        'keyCode', 'repeat', 'ctrlKey', 'shiftKey', 'altKey', 'metaKey', 'button', 'buttons',
+        'clientX', 'clientY', 'pageX', 'pageY', 'screenX', 'screenY', 'deltaX', 'deltaY',
+        'deltaZ', 'deltaMode', 'defaultPrevented', 'timeStamp', 'isTrusted', 'data',
+        'inputType', 'dataTransfer', 'touches', 'changedTouches', 'targetTouches',
+        'lengthComputable', 'loaded', 'total', 'preventDefault', 'stopPropagation',
+        'stopImmediatePropagation', 'composedPath'
+    ]);
+    const ELEMENT_MEMBERS = new Set([
+        'value', 'checked', 'selected', 'selectedIndex', 'valueAsNumber', 'valueAsDate',
+        'multiple', 'readOnly', 'required', 'disabled', 'name', 'id', 'type', 'placeholder',
+        'files', 'validity', 'validationMessage', 'dataset', 'className', 'classList',
+        'tagName', 'textContent', 'innerText', 'children', 'childElementCount',
+        'getAttribute', 'hasAttribute', 'closest', 'matches', 'contains', 'form'
+    ]);
 
     function makeScope(parent, app) {
         const scope = Object.create(parent || null);
@@ -1464,6 +1482,12 @@
         const tag = Object.prototype.toString.call(value);
         const allowed = SAFE_MEMBERS[tag];
         if (allowed && allowed.has(String(key))) {
+            return { found: true, value: value[key] };
+        }
+        if (/^\[object (?:[A-Za-z]+)?Event\]$/.test(tag) && EVENT_MEMBERS.has(String(key))) {
+            return { found: true, value: value[key] };
+        }
+        if ((value.nodeType === 1 || value.nodeType === 9) && ELEMENT_MEMBERS.has(String(key))) {
             return { found: true, value: value[key] };
         }
         return { found: false, value: undefined };
@@ -2155,9 +2179,13 @@
         const provided = component.slots && component.slots[name];
         let templateNodes;
         let slotScope;
+        let slotComponent = component;
         if (provided && provided.length) {
             templateNodes = provided;
             slotScope = makeScope(component.parentScope, options.app);
+            /* Содержимое слота принадлежит родительскому шаблону:
+               вложенные <slot> и refs должны разрешаться в его контексте. */
+            slotComponent = component.parentComponent || component;
             const letAttr = node.getAttribute('data-let');
             if (letAttr) {
                 for (const pair of letAttr.split(',')) {
@@ -2180,9 +2208,9 @@
         }
         const holder = document.createDocumentFragment();
         for (const child of templateNodes) holder.appendChild(child.cloneNode(true));
-        const mounted = withOwner(component, () => mountNodes(holder.childNodes, slotScope, bag, {
+        const mounted = withOwner(slotComponent, () => mountNodes(holder.childNodes, slotScope, bag, {
             app: options.app,
-            component: component,
+            component: slotComponent,
             provides: component.provides,
             refs: options.refs,
             namespace: options.namespace,

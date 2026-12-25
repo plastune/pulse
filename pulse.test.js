@@ -1005,6 +1005,66 @@ describe('компоненты', () => {
         assert.equal(store.last, 10);
     });
 
+    it('$event.detail и target.value читаются через прототипы (как в браузере)', async () => {
+        const Pulse = loadPulse();
+        class ProtoEvent extends TEvent {}
+        Object.defineProperty(ProtoEvent.prototype, 'detail', {
+            get() { return this._detail; },
+            set(v) { this._detail = v; }
+        });
+        Object.defineProperty(ProtoEvent.prototype, Symbol.toStringTag, {
+            value: 'CustomEvent'
+        });
+        const store = Pulse.state({
+            detailValue: null,
+            targetValue: null,
+            onInput(detail, value) {
+                this.detailValue = detail && detail.value;
+                this.targetValue = value;
+            }
+        });
+        Pulse.register('store', store);
+        const root = html(`<div>
+            <input class="in" data-on-input="store.onInput:$event.detail,$event.target.value">
+        </div>`);
+        mount(Pulse, root);
+        await Pulse.nextTick();
+        const field = root.querySelector('.in');
+        field.value = '42';
+        field.dispatchEvent(new ProtoEvent('input', { bubbles: true, detail: { value: 9 } }));
+        await Pulse.nextTick();
+        assert.equal(store.detailValue, 9);
+        assert.equal(store.targetValue, '42');
+    });
+
+    it('вложенный слот сохраняет скоуп, обработчики и refs родителя', async () => {
+        const Pulse = loadPulse();
+        Pulse.component({
+            $name: 'x-frame',
+            $html: `<div class="frame"><slot></slot></div>`
+        });
+        Pulse.component({
+            $name: 'x-wrap',
+            $html: `<x-frame><slot></slot></x-frame>`
+        });
+        Pulse.component({
+            $name: 'x-outer',
+            n: 0,
+            inc() { this.n++; },
+            $mounted() { this.$refs.btn.setAttribute('data-ref-ok', '1'); },
+            $html: `<x-wrap><button class="slotted" data-ref="btn" data-click="inc">\${n}</button></x-wrap>`
+        });
+        const root = html(`<div><x-outer></x-outer></div>`);
+        mount(Pulse, root);
+        await Pulse.nextTick();
+        const btn = root.querySelector('.slotted');
+        assert.ok(btn, 'содержимое слота отрендерено через вложенный компонент');
+        assert.equal(btn.getAttribute('data-ref-ok'), '1', 'ref привязан к родительскому компоненту');
+        fire(btn, 'click');
+        await Pulse.nextTick();
+        assert.equal(btn.textContent, '1', 'обработчик из скоупа родителя');
+    });
+
     it('изоляция локального состояния между экземплярами', async () => {
         const Pulse = loadPulse();
         Pulse.component({

@@ -1606,6 +1606,82 @@ var Pulse = (function() {
 			"forEach"
 		])
 	};
+	const EVENT_MEMBERS = /* @__PURE__ */ new Set([
+		"type",
+		"detail",
+		"target",
+		"currentTarget",
+		"relatedTarget",
+		"key",
+		"code",
+		"keyCode",
+		"repeat",
+		"ctrlKey",
+		"shiftKey",
+		"altKey",
+		"metaKey",
+		"button",
+		"buttons",
+		"clientX",
+		"clientY",
+		"pageX",
+		"pageY",
+		"screenX",
+		"screenY",
+		"deltaX",
+		"deltaY",
+		"deltaZ",
+		"deltaMode",
+		"defaultPrevented",
+		"timeStamp",
+		"isTrusted",
+		"data",
+		"inputType",
+		"dataTransfer",
+		"touches",
+		"changedTouches",
+		"targetTouches",
+		"lengthComputable",
+		"loaded",
+		"total",
+		"preventDefault",
+		"stopPropagation",
+		"stopImmediatePropagation",
+		"composedPath"
+	]);
+	const ELEMENT_MEMBERS = /* @__PURE__ */ new Set([
+		"value",
+		"checked",
+		"selected",
+		"selectedIndex",
+		"valueAsNumber",
+		"valueAsDate",
+		"multiple",
+		"readOnly",
+		"required",
+		"disabled",
+		"name",
+		"id",
+		"type",
+		"placeholder",
+		"files",
+		"validity",
+		"validationMessage",
+		"dataset",
+		"className",
+		"classList",
+		"tagName",
+		"textContent",
+		"innerText",
+		"children",
+		"childElementCount",
+		"getAttribute",
+		"hasAttribute",
+		"closest",
+		"matches",
+		"contains",
+		"form"
+	]);
 	function makeScope(parent, app) {
 		const scope = Object.create(parent || null);
 		Object.defineProperty(scope, SCOPE_TAG, {
@@ -1640,6 +1716,14 @@ var Pulse = (function() {
 		const tag = Object.prototype.toString.call(value);
 		const allowed = SAFE_MEMBERS[tag];
 		if (allowed && allowed.has(String(key))) return {
+			found: true,
+			value: value[key]
+		};
+		if (/^\[object (?:[A-Za-z]+)?Event\]$/.test(tag) && EVENT_MEMBERS.has(String(key))) return {
+			found: true,
+			value: value[key]
+		};
+		if ((value.nodeType === 1 || value.nodeType === 9) && ELEMENT_MEMBERS.has(String(key))) return {
 			found: true,
 			value: value[key]
 		};
@@ -2383,9 +2467,11 @@ var Pulse = (function() {
 		const provided = component.slots && component.slots[name];
 		let templateNodes;
 		let slotScope;
+		let slotComponent = component;
 		if (provided && provided.length) {
 			templateNodes = provided;
 			slotScope = makeScope(component.parentScope, options.app);
+			slotComponent = component.parentComponent || component;
 			const letAttr = node.getAttribute("data-let");
 			if (letAttr) for (const pair of letAttr.split(",")) {
 				const parts = pair.split(":");
@@ -2414,9 +2500,9 @@ var Pulse = (function() {
 		}
 		const holder = document.createDocumentFragment();
 		for (const child of templateNodes) holder.appendChild(child.cloneNode(true));
-		const mounted = withOwner(component, () => mountNodes(holder.childNodes, slotScope, bag, {
+		const mounted = withOwner(slotComponent, () => mountNodes(holder.childNodes, slotScope, bag, {
 			app: options.app,
-			component,
+			component: slotComponent,
 			provides: component.provides,
 			refs: options.refs,
 			namespace: options.namespace,
@@ -6050,8 +6136,27 @@ var Pulse = (function() {
 		},
 		get app() {
 			return defaultApplication();
-		}
+		},
+		run: runTextSizeClasses
 	};
+	const TEXT_SIZE_RE = /^text-(\d+(?:\.\d+)?)$/;
+	function runTextSizeClasses(root) {
+		const scope = root || (typeof document !== "undefined" ? document : null);
+		if (!scope || typeof scope.querySelectorAll !== "function") return;
+		const nodes = scope.querySelectorAll("*");
+		for (let i = 0; i < nodes.length; i++) {
+			const el = nodes[i];
+			if (!el || !el.classList || !el.classList.length) continue;
+			for (let j = 0; j < el.classList.length; j++) {
+				const cls = el.classList[j];
+				const m = TEXT_SIZE_RE.exec(cls);
+				if (!m) continue;
+				const n = parseFloat(m[1]);
+				if (isNaN(n) || n < 0) continue;
+				if (el.style) el.style.fontSize = n + "rem";
+			}
+		}
+	}
 	if (typeof document !== "undefined") {
 		const legacy = function() {
 			if (config.legacyGlobals && typeof global !== "undefined") {
@@ -6063,8 +6168,17 @@ var Pulse = (function() {
 		const auto = function() {
 			if (config.autoMount && defaultApp && !defaultApp.mounts.size) mount();
 		};
-		if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", auto);
-		else auto();
+		const textRun = function() {
+			runTextSizeClasses(document);
+		};
+		if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", function() {
+			auto();
+			textRun();
+		});
+		else {
+			auto();
+			textRun();
+		}
 	}
 	return api;
 })();
