@@ -2235,6 +2235,47 @@ describe('1.1 — роутер: базовые маршруты, парамет�
         assert.equal(router.currentRoute.name, 'admin-users');
     });
 
+    it('router-view: обновление состояния страницы не перемонтирует её', async () => {
+        const Pulse = loadPulse();
+        const store = Pulse.state({ form: { login: '' }, error: '' });
+        const { router, host } = mountWithRouter(Pulse, {
+            history: Pulse.createMemoryHistory('/login'),
+            routes: [
+                {
+                    path: '/login',
+                    component: {
+                        $html: '<form class="login"><input class="login-input" data-model.trim="store.form.login">' +
+                            '<p class="error" data-if="store.error">${store.error}</p></form>'
+                    }
+                }
+            ]
+        }, undefined, (routerObject, app) => {
+            app.register('store', store);
+        });
+        await router.isReady();
+        await Pulse.nextTick();
+
+        const input = host.querySelector('.login-input');
+        assert.ok(input, 'поле ввода смонтировано');
+        input.focus();
+        assert.equal(document.activeElement, input);
+
+        input.value = 'admin';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        await Pulse.nextTick();
+
+        assert.equal(store.form.login, 'admin');
+        assert.equal(host.querySelector('.login-input'), input, 'узел input не пересоздан');
+        assert.equal(input.isConnected, true);
+        assert.equal(document.activeElement, input, 'фокус остался в поле ввода');
+
+        store.error = 'Ошибка';
+        await Pulse.nextTick();
+        assert.equal(host.querySelector('.error').textContent, 'Ошибка');
+        assert.equal(host.querySelector('.login-input'), input);
+        assert.equal(document.activeElement, input);
+    });
+
     it('router-link: href, active/exact-active и aria-current', async () => {
         const Pulse = loadPulse();
         const { router, host } = mountWithRouter(Pulse, {

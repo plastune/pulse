@@ -5647,37 +5647,39 @@
         }
         effect(function () {
             const route = router.state.route;
-            if (!route) { cleanup(); return; }
-            let index = depth;
-            while (index < route.matched.length && !route.matched[index].component) index++;
-            const record = route.matched[index];
-            if (!record) { cleanup(); return; }
-            cleanup();
-            childBag = [];
-            const tag = ensureRouteComponent(app, record);
-            const routeScope = makeScope(scope, app);
-            try {
-                Object.defineProperty(routeScope, '$route', { value: route, enumerable: false });
-                Object.defineProperty(routeScope, '$router', { value: router, enumerable: false });
-                Object.defineProperty(routeScope, '$params', { value: route.params, enumerable: false });
-                Object.defineProperty(routeScope, '$query', { value: route.query, enumerable: false });
-            } catch (_) { /* ignore */ }
-            const childProvides = Object.create(provides || null);
-            childProvides.__pulseRouteDepth = index + 1;
-            childProvides.$route = route;
-            childProvides.$router = router;
-            childProvides.$params = route.params;
-            childProvides.$query = route.query;
-            const element = document.createElement(tag);
-            const childOptions = Object.assign({}, options, {
-                provides: childProvides,
-                inPlace: false,
-                replaceIn: null
+            untrack(function () {
+                if (!route) { cleanup(); return; }
+                let index = depth;
+                while (index < route.matched.length && !route.matched[index].component) index++;
+                const record = route.matched[index];
+                if (!record) { cleanup(); return; }
+                cleanup();
+                childBag = [];
+                const tag = ensureRouteComponent(app, record);
+                const routeScope = makeScope(scope, app);
+                try {
+                    Object.defineProperty(routeScope, '$route', { value: route, enumerable: false });
+                    Object.defineProperty(routeScope, '$router', { value: router, enumerable: false });
+                    Object.defineProperty(routeScope, '$params', { value: route.params, enumerable: false });
+                    Object.defineProperty(routeScope, '$query', { value: route.query, enumerable: false });
+                } catch (_) { /* ignore */ }
+                const childProvides = Object.create(provides || null);
+                childProvides.__pulseRouteDepth = index + 1;
+                childProvides.$route = route;
+                childProvides.$router = router;
+                childProvides.$params = route.params;
+                childProvides.$query = route.query;
+                const element = document.createElement(tag);
+                const childOptions = Object.assign({}, options, {
+                    provides: childProvides,
+                    inPlace: false,
+                    replaceIn: null
+                });
+                const mounted = mountComponent(element, routeScope, childBag, childOptions);
+                nodes = toNodeArray(mounted);
+                insertBeforeNodes(nodes, placeholder);
+                if (depth === 0) router._viewRoots.set(0, nodes[0] || null);
             });
-            const mounted = mountComponent(element, routeScope, childBag, childOptions);
-            nodes = toNodeArray(mounted);
-            insertBeforeNodes(nodes, placeholder);
-            if (depth === 0) router._viewRoots.set(0, nodes[0] || null);
         }, bag, { owner: options.component || null, label: 'router-view' });
         bag.push(cleanup);
         return fragment;
@@ -5803,31 +5805,8 @@
             NavigationFailureType
         },
         get refs() { return defaultApp ? defaultApp.refs : {}; },
-        get app() { return defaultApplication(); },
-        run: runTextSizeClasses
+        get app() { return defaultApplication(); }
     };
-
-    /* ---------- Текстовые классы: text-<n> → font-size: <n>rem ---------- */
-    const TEXT_SIZE_RE = /^text-(\d+(?:\.\d+)?)$/;
-    function runTextSizeClasses(root) {
-        const scope = root || (typeof document !== 'undefined' ? document : null);
-        if (!scope || typeof scope.querySelectorAll !== 'function') return;
-        const nodes = scope.querySelectorAll('*');
-        for (let i = 0; i < nodes.length; i++) {
-            const el = nodes[i];
-            if (!el || !el.classList || !el.classList.length) continue;
-            for (let j = 0; j < el.classList.length; j++) {
-                const cls = el.classList[j];
-                const m = TEXT_SIZE_RE.exec(cls);
-                if (!m) continue;
-                const n = parseFloat(m[1]);
-                if (isNaN(n) || n < 0) continue;
-                if (el.style) {
-                    el.style.fontSize = n + 'rem';
-                }
-            }
-        }
-    }
 
     if (typeof document !== 'undefined') {
         const legacy = function () {
@@ -5840,12 +5819,10 @@
         const auto = function () {
             if (config.autoMount && defaultApp && !defaultApp.mounts.size) mount();
         };
-        const textRun = function () { runTextSizeClasses(document); };
         if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', function () { auto(); textRun(); });
+            document.addEventListener('DOMContentLoaded', auto);
         } else {
             auto();
-            textRun();
         }
     }
 
